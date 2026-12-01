@@ -40,7 +40,7 @@ import javax.inject.Inject
 @HiltViewModel
 class DocumentsViewModel @Inject constructor(
     private val documentRepository: DocumentRepository,
-    authRepository: AuthRepository
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     val session = authRepository.sessionState
@@ -59,12 +59,23 @@ class DocumentsViewModel @Inject constructor(
     private val _isLoadingDoc = MutableStateFlow(false)
     val isLoadingDoc: StateFlow<Boolean> = _isLoadingDoc.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     init {
-        refresh()
+        refresh(showToast = false)
     }
 
-    fun refresh() {
-        viewModelScope.launch { documentRepository.refreshDocuments() }
+    fun refresh(showToast: Boolean = true) {
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            val res = documentRepository.refreshDocuments()
+            _isRefreshing.value = false
+            if (showToast) {
+                res.onSuccess { authRepository.emitToast("Document vault refreshed ✓") }
+                    .onFailure { authRepository.emitToast("Refresh failed: ${it.message}", isError = true) }
+            }
+        }
     }
 
     fun openDocument(docId: String, saveOffline: Boolean = false) {
@@ -113,6 +124,7 @@ fun DocumentsVaultScreen(
 ) {
     val docs by viewModel.documents.collectAsState()
     val status by viewModel.statusMessage.collectAsState()
+    val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
 
     LazyColumn(
@@ -130,9 +142,10 @@ fun DocumentsVaultScreen(
                     Text("Protected Document Vault", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
                     Text("In-app watermarked PDF & DOCX reader", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                 }
-                IconButton(onClick = { viewModel.refresh() }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = CourseHubPalette.AuroraAqua)
-                }
+                AnimatedRefreshButton(
+                    isRefreshing = refreshing,
+                    onClick = { viewModel.refresh(showToast = true) }
+                )
             }
         }
 

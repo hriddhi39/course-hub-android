@@ -72,20 +72,24 @@ class StudentViewModel @Inject constructor(
     val lessonNotes: StateFlow<List<StudentNoteDto>> = _lessonNotes.asStateFlow()
 
     init {
-        refresh()
+        refresh(showToast = false)
     }
 
     fun setSearchQuery(q: String) {
         _searchQuery.value = q
     }
 
-    fun refresh() {
+    fun refresh(showToast: Boolean = true) {
         val uid = session.value?.userId ?: return
         viewModelScope.launch {
             _isRefreshing.value = true
-            studentRepository.refreshDashboardData(uid)
+            val res = studentRepository.refreshDashboardData(uid)
             documentRepository.refreshDocuments()
             _isRefreshing.value = false
+            if (showToast) {
+                res.onSuccess { authRepository.emitToast("Synced latest courses & updates ✓") }
+                    .onFailure { authRepository.emitToast("Refresh failed: ${it.message}", isError = true) }
+            }
         }
     }
 
@@ -106,10 +110,16 @@ class StudentViewModel @Inject constructor(
         }
     }
 
-    fun refreshCurriculum(courseId: String) {
+    fun refreshCurriculum(courseId: String, showToast: Boolean = false) {
         val uid = session.value?.userId ?: return
         viewModelScope.launch {
-            studentRepository.refreshCourseCurriculum(uid, courseId)
+            _isRefreshing.value = true
+            val res = studentRepository.refreshCourseCurriculum(uid, courseId)
+            _isRefreshing.value = false
+            if (showToast) {
+                res.onSuccess { authRepository.emitToast("Curriculum updated ✓") }
+                    .onFailure { authRepository.emitToast("Sync failed: ${it.message}", isError = true) }
+            }
         }
     }
 
@@ -210,10 +220,21 @@ fun StudentDashboardScreen(
                             Icon(Icons.Rounded.Notifications, contentDescription = "Notifications", tint = glass.textPrimary)
                         }
                     }
-                    IconButton(onClick = { viewModel.refresh() }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = CourseHubPalette.AuroraAqua)
-                    }
+                    AnimatedRefreshButton(
+                        isRefreshing = refreshing,
+                        onClick = { viewModel.refresh(showToast = true) }
+                    )
                 }
+            }
+        }
+
+        if (refreshing) {
+            item {
+                LinearProgressIndicator(
+                    color = CourseHubPalette.AuroraAqua,
+                    trackColor = glass.glassBorder,
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp))
+                )
             }
         }
 
@@ -484,6 +505,7 @@ fun MarketplaceScreen(
 ) {
     val courses by viewModel.allCourses.collectAsState()
     val query by viewModel.searchQuery.collectAsState()
+    val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
     var selectedFilter by remember { mutableStateOf("All") }
     val filters = listOf("All", "Enrolled", "Featured", "Beginner", "Intermediate", "Advanced")
@@ -511,9 +533,19 @@ fun MarketplaceScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Column {
-                Text("Course Marketplace", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
-                Text("Unlock courses by contacting our enrollment desk.", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Course Marketplace", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
+                    Text("Unlock courses by contacting our enrollment desk.", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                }
+                AnimatedRefreshButton(
+                    isRefreshing = refreshing,
+                    onClick = { viewModel.refresh(showToast = true) }
+                )
             }
         }
         item {
@@ -622,6 +654,7 @@ fun CourseDetailAndClassroomScreen(
     val glass = LocalGlassColors.current
     val session by viewModel.session.collectAsState()
     val courses by viewModel.allCourses.collectAsState()
+    val refreshing by viewModel.isRefreshing.collectAsState()
     val course = remember(courses, courseId) { courses.firstOrNull { it.id == courseId } }
     val lessons by viewModel.observeLessons(courseId).collectAsState(initial = emptyList())
     val docs by viewModel.observeCourseDocs(courseId).collectAsState(initial = emptyList())
@@ -634,7 +667,7 @@ fun CourseDetailAndClassroomScreen(
     var showCertificateDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(courseId) {
-        viewModel.refreshCurriculum(courseId)
+        viewModel.refreshCurriculum(courseId, showToast = false)
     }
 
     LaunchedEffect(lessons) {
@@ -658,6 +691,11 @@ fun CourseDetailAndClassroomScreen(
     val isBookmarked by (activeLesson?.id?.let { viewModel.isLessonBookmarked(it) } ?: flowOf(false))
         .collectAsState(initial = false)
 
+    // Fallback: if course has no lessons yet, check if a YouTube URL was pasted directly into course description
+    val descriptionFallbackYtId = remember(course?.description, lessons.size) {
+        if (lessons.isEmpty()) YouTubeUtils.extractVideoId(course?.description) else null
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -676,6 +714,10 @@ fun CourseDetailAndClassroomScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                AnimatedRefreshButton(
+                    isRefreshing = refreshing,
+                    onClick = { viewModel.refreshCurriculum(courseId, showToast = true) }
+                )
                 if (course?.isEnrolled == true && course.progressPercent >= 100.0 && session?.settings?.featureToggles?.certificates == true) {
                     GlassBadge(
                         text = "Certificate",
@@ -686,10 +728,9 @@ fun CourseDetailAndClassroomScreen(
             }
         }
 
-        // Pro Video Player — UNIQUE prefixed key ("player_${activeLesson.id}") prevents LazyColumn duplicate key crash!
         if (activeLesson != null && (hasAccess || activeLesson.isPreview) && !activeLesson.isLocked) {
             item(key = "player_${activeLesson.id}") {
-                val ytId = activeLesson.youtubeVideoId?.takeIf { it.isNotBlank() }
+                val ytId = YouTubeUtils.extractVideoId(activeLesson.youtubeVideoId)
                     ?: YouTubeUtils.extractVideoId(activeLesson.youtubeUrl)
                 val directUrl = activeLesson.youtubeUrl?.takeIf { ytId == null && it.startsWith("https://") }
                 CourseVideoPlayer(
@@ -775,6 +816,20 @@ fun CourseDetailAndClassroomScreen(
                     }
                 }
             }
+        } else if (hasAccess && descriptionFallbackYtId != null) {
+            item(key = "desc_player_$courseId") {
+                CourseVideoPlayer(
+                    youtubeVideoId = descriptionFallbackYtId,
+                    directStreamUrl = null,
+                    startPositionSeconds = 0,
+                    watermarkName = session?.profile?.fullName.orEmpty(),
+                    watermarkEmail = session?.profile?.email.orEmpty(),
+                    watermarkUserId = session?.userId.orEmpty(),
+                    showWatermark = session?.settings?.featureToggles?.dynamicWatermark != false,
+                    onPositionChanged = {},
+                    onLessonCompleted = {}
+                )
+            }
         } else if (!hasAccess) {
             item(key = "enroll_card_$courseId") {
                 val contactEmail = session?.settings?.contactEmail ?: "accccssss09@gmail.com"
@@ -813,43 +868,55 @@ fun CourseDetailAndClassroomScreen(
             item(key = "curriculum_header") {
                 Text("Curriculum (${lessons.size} lessons)", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
             }
-            items(lessons, key = { "lesson_${it.id}" }) { lesson ->
-                val unlocked = (hasAccess || lesson.isPreview) && !lesson.isLocked
-                val isSelected = selectedLesson?.id == lesson.id
-                LiquidGlassCard(
-                    onClick = { if (unlocked) selectedLesson = lesson },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                !unlocked -> Icons.Rounded.Lock
-                                lesson.isCompleted -> Icons.Rounded.CheckCircle
-                                isSelected -> Icons.Rounded.PlayCircle
-                                else -> Icons.Rounded.PlayArrow
-                            },
-                            contentDescription = null,
-                            tint = when {
-                                !unlocked -> glass.textSecondary
-                                lesson.isCompleted -> CourseHubPalette.AuroraLime
-                                isSelected -> CourseHubPalette.AuroraAqua
-                                else -> glass.textPrimary
-                            }
+            if (lessons.isEmpty()) {
+                item(key = "empty_lessons") {
+                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "No lessons added yet. In Admin → Courses & Videos, create a Module first, then add a YouTube Lesson inside it.",
+                            color = glass.textSecondary,
+                            style = MaterialTheme.typography.bodyMedium
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(lesson.moduleTitle, fontSize = 11.sp, color = CourseHubPalette.AuroraViolet, fontWeight = FontWeight.SemiBold)
-                            Text(lesson.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                            Text(
-                                YouTubeUtils.formatDuration(lesson.durationSeconds),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = glass.textSecondary
+                    }
+                }
+            } else {
+                items(lessons, key = { "lesson_${it.id}" }) { lesson ->
+                    val unlocked = (hasAccess || lesson.isPreview) && !lesson.isLocked
+                    val isSelected = selectedLesson?.id == lesson.id
+                    LiquidGlassCard(
+                        onClick = { if (unlocked) selectedLesson = lesson },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    !unlocked -> Icons.Rounded.Lock
+                                    lesson.isCompleted -> Icons.Rounded.CheckCircle
+                                    isSelected -> Icons.Rounded.PlayCircle
+                                    else -> Icons.Rounded.PlayArrow
+                                },
+                                contentDescription = null,
+                                tint = when {
+                                    !unlocked -> glass.textSecondary
+                                    lesson.isCompleted -> CourseHubPalette.AuroraLime
+                                    isSelected -> CourseHubPalette.AuroraAqua
+                                    else -> glass.textPrimary
+                                }
                             )
-                        }
-                        if (lesson.isPreview && !hasAccess) {
-                            GlassBadge("Preview", CourseHubPalette.AuroraLime)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(lesson.moduleTitle, fontSize = 11.sp, color = CourseHubPalette.AuroraViolet, fontWeight = FontWeight.SemiBold)
+                                Text(lesson.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                Text(
+                                    YouTubeUtils.formatDuration(lesson.durationSeconds),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = glass.textSecondary
+                                )
+                            }
+                            if (lesson.isPreview && !hasAccess) {
+                                GlassBadge("Preview", CourseHubPalette.AuroraLime)
+                            }
                         }
                     }
                 }

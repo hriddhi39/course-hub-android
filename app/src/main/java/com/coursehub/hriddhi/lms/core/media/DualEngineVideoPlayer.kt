@@ -50,12 +50,6 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFram
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import kotlinx.coroutines.delay
 
-/**
- * Pro Liquid Glass Dual-Engine Video Player (Crash-Hardened):
- * - Compliant YouTube Unlisted Player with floating auto-hiding glass HUD, smooth scrubbing,
- *   double-tap +/-10s, fullscreen landscape mode, speed selector, prev/next lesson, and moving watermark.
- * - Native Media3 ExoPlayer for direct MP4/HLS streams.
- */
 @Composable
 fun CourseVideoPlayer(
     youtubeVideoId: String?,
@@ -144,11 +138,13 @@ private fun YouTubeProGlassPlayer(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var playerRef by remember(videoId) { mutableStateOf<YouTubePlayer?>(null) }
-    val playerViewHolder = remember(videoId) { arrayOfNulls<YouTubePlayerView>(1) }
-    var playerError by remember(videoId) { mutableStateOf<String?>(null) }
-    var isPlaying by remember(videoId) { mutableStateOf(false) }
-    var isBuffering by remember(videoId) { mutableStateOf(true) }
+    var retryCounter by remember(videoId) { mutableIntStateOf(0) }
+    var playerRef by remember(videoId, retryCounter) { mutableStateOf<YouTubePlayer?>(null) }
+    val playerViewHolder = remember(videoId, retryCounter) { arrayOfNulls<YouTubePlayerView>(1) }
+    var isReady by remember(videoId, retryCounter) { mutableStateOf(false) }
+    var playerError by remember(videoId, retryCounter) { mutableStateOf<String?>(null) }
+    var isPlaying by remember(videoId, retryCounter) { mutableStateOf(false) }
+    var isBuffering by remember(videoId, retryCounter) { mutableStateOf(true) }
     var currentSec by remember(videoId) { mutableFloatStateOf(startPositionSeconds.toFloat()) }
     var scrubbingSec by remember(videoId) { mutableStateOf<Float?>(null) }
     var durationSec by remember(videoId) { mutableFloatStateOf(1f) }
@@ -166,6 +162,15 @@ private fun YouTubeProGlassPlayer(
             1.5f to PlayerConstants.PlaybackRate.RATE_1_5,
             2.0f to PlayerConstants.PlaybackRate.RATE_2
         )
+    }
+
+    // Timeout safety: never spin forever if WebView/YouTube fails to initialize
+    LaunchedEffect(videoId, retryCounter) {
+        delay(12_000)
+        if (!isReady && playerError == null) {
+            isBuffering = false
+            playerError = "Video took too long to load. Tap Retry or check your internet connection."
+        }
     }
 
     LaunchedEffect(showHud, isPlaying) {
@@ -202,7 +207,7 @@ private fun YouTubeProGlassPlayer(
         }
     }
 
-    DisposableEffect(videoId) {
+    DisposableEffect(videoId, retryCounter) {
         onDispose {
             runCatching {
                 playerViewHolder[0]?.let { view ->
@@ -227,7 +232,7 @@ private fun YouTubeProGlassPlayer(
             )
             .clip(RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp))
             .background(Color.Black)
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp))
     ) {
         if (playerError != null) {
             Column(
@@ -235,100 +240,135 @@ private fun YouTubeProGlassPlayer(
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier.fillMaxSize().padding(16.dp)
             ) {
-                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(36.dp))
-                Spacer(Modifier.height(8.dp))
+                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(34.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = playerError.orEmpty(),
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(10.dp))
+                GlassBadge(
+                    text = "Tap to Retry",
+                    color = CourseHubPalette.AuroraAqua,
+                    modifier = Modifier.clickable {
+                        playerError = null
+                        isBuffering = true
+                        retryCounter++
+                    }
                 )
             }
         } else {
-            AndroidView(
-                factory = { ctx ->
-                    YouTubePlayerView(ctx).apply {
-                        playerViewHolder[0] = this
-                        enableAutomaticInitialization = false
-                        runCatching {
-                            lifecycleOwner.lifecycle.addObserver(this)
-                            val options = IFramePlayerOptions.Builder()
-                                .controls(0)
-                                .rel(0)
-                                .ivLoadPolicy(3)
-                                .ccLoadPolicy(0)
-                                .build()
-                            initialize(object : AbstractYouTubePlayerListener() {
-                                override fun onReady(youTubePlayer: YouTubePlayer) {
-                                    playerRef = youTubePlayer
-                                    youTubePlayer.loadVideo(videoId, startPositionSeconds.toFloat())
-                                    isBuffering = false
-                                }
+            key(videoId, retryCounter) {
+                AndroidView(
+                    factory = { ctx ->
+                        YouTubePlayerView(ctx).apply {
+                            playerViewHolder[0] = this
+                            enableAutomaticInitialization = false
+                            runCatching {
+                                lifecycleOwner.lifecycle.addObserver(this)
+                                val options = IFramePlayerOptions.Builder()
+                                    .controls(0)
+                                    .rel(0)
+                                    .ivLoadPolicy(3)
+                                    .ccLoadPolicy(0)
+                                    .origin("https://www.youtube.com")
+                                    .build()
+                                // handleNetworkEvents = false prevents hanging on Android 13-15 network observer!
+                                initialize(
+                                    object : AbstractYouTubePlayerListener() {
+                                        override fun onReady(youTubePlayer: YouTubePlayer) {
+                                            playerRef = youTubePlayer
+                                            isReady = true
+                                            youTubePlayer.loadVideo(videoId, startPositionSeconds.toFloat())
+                                            isBuffering = false
+                                        }
 
-                                override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
-                                    currentSec = second
-                                    val secInt = second.toInt()
-                                    if (secInt - lastReportedSec >= 10 || (secInt > 0 && secInt < lastReportedSec)) {
-                                        lastReportedSec = secInt
-                                        onPositionChanged(secInt)
-                                    }
-                                }
+                                        override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
+                                            currentSec = second
+                                            if (isBuffering && second > 0f) isBuffering = false
+                                            val secInt = second.toInt()
+                                            if (secInt - lastReportedSec >= 10 || (secInt > 0 && secInt < lastReportedSec)) {
+                                                lastReportedSec = secInt
+                                                onPositionChanged(secInt)
+                                            }
+                                        }
 
-                                override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) {
-                                    if (duration > 0f) durationSec = duration
-                                }
+                                        override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) {
+                                            if (duration > 0f) durationSec = duration
+                                        }
 
-                                override fun onError(
-                                    youTubePlayer: YouTubePlayer,
-                                    error: PlayerConstants.PlayerError
-                                ) {
-                                    isBuffering = false
-                                    playerError = "Video playback error: ${error.name}"
-                                }
+                                        override fun onError(
+                                            youTubePlayer: YouTubePlayer,
+                                            error: PlayerConstants.PlayerError
+                                        ) {
+                                            isBuffering = false
+                                            playerError = when (error) {
+                                                PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER ->
+                                                    "Embedding is disabled on this YouTube video. Enable 'Allow embedding' in YouTube Studio."
+                                                PlayerConstants.PlayerError.VIDEO_NOT_FOUND ->
+                                                    "YouTube video not found or set to Private (use Unlisted)."
+                                                else -> "Video playback error: ${error.name}"
+                                            }
+                                        }
 
-                                override fun onStateChange(
-                                    youTubePlayer: YouTubePlayer,
-                                    state: PlayerConstants.PlayerState
-                                ) {
-                                    isPlaying = state == PlayerConstants.PlayerState.PLAYING
-                                    isBuffering = state == PlayerConstants.PlayerState.BUFFERING
-                                    if (state == PlayerConstants.PlayerState.ENDED) {
-                                        onPositionChanged(durationSec.toInt())
-                                        onCompleted()
-                                    }
-                                }
-                            }, options)
-                        }.onFailure { err ->
-                            isBuffering = false
-                            playerError = err.message ?: "Unable to initialize video player."
+                                        override fun onStateChange(
+                                            youTubePlayer: YouTubePlayer,
+                                            state: PlayerConstants.PlayerState
+                                        ) {
+                                            isPlaying = state == PlayerConstants.PlayerState.PLAYING
+                                            isBuffering = state == PlayerConstants.PlayerState.BUFFERING
+                                            if (state == PlayerConstants.PlayerState.VIDEO_CUED ||
+                                                state == PlayerConstants.PlayerState.UNSTARTED ||
+                                                state == PlayerConstants.PlayerState.PAUSED
+                                            ) {
+                                                isBuffering = false
+                                            }
+                                            if (state == PlayerConstants.PlayerState.ENDED) {
+                                                isBuffering = false
+                                                onPositionChanged(durationSec.toInt())
+                                                onCompleted()
+                                            }
+                                        }
+                                    },
+                                    false,
+                                    options
+                                )
+                            }.onFailure { err ->
+                                isBuffering = false
+                                playerError = err.message ?: "Unable to initialize video player."
+                            }
                         }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // Transparent Gesture Shield
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(videoId) {
-                    detectTapGestures(
-                        onTap = { showHud = !showHud },
-                        onDoubleTap = { offset ->
-                            val isRightSide = offset.x > size.width / 2f
-                            val target = if (isRightSide) {
-                                (currentSec + 10f).coerceAtMost(safeMax)
-                            } else {
-                                (currentSec - 10f).coerceAtLeast(0f)
+        if (playerError == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(videoId) {
+                        detectTapGestures(
+                            onTap = { showHud = !showHud },
+                            onDoubleTap = { offset ->
+                                val isRightSide = offset.x > size.width / 2f
+                                val target = if (isRightSide) {
+                                    (currentSec + 10f).coerceAtMost(safeMax)
+                                } else {
+                                    (currentSec - 10f).coerceAtLeast(0f)
+                                }
+                                currentSec = target
+                                playerRef?.seekTo(target)
+                                showHud = true
                             }
-                            currentSec = target
-                            playerRef?.seekTo(target)
-                            showHud = true
-                        }
-                    )
-                }
-        )
+                        )
+                    }
+            )
+        }
 
         // Dynamic Moving Anti-Piracy Watermark over Video
         if (showWatermark && watermarkEmail.isNotBlank()) {
@@ -425,7 +465,13 @@ private fun YouTubeProGlassPlayer(
                             .background(Color.White.copy(alpha = 0.22f))
                             .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
                             .clickable {
-                                if (isPlaying) playerRef?.pause() else playerRef?.play()
+                                val p = playerRef
+                                if (p != null) {
+                                    if (isPlaying) p.pause() else p.play()
+                                } else {
+                                    isBuffering = true
+                                    retryCounter++
+                                }
                             }
                     ) {
                         Icon(

@@ -10,14 +10,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -30,6 +31,8 @@ import com.coursehub.hriddhi.lms.data.model.*
 import com.coursehub.hriddhi.lms.data.repository.AdminRepository
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.ChatRepository
+import com.coursehub.hriddhi.lms.data.repository.DocumentRepository
+import com.coursehub.hriddhi.lms.data.repository.StudentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -38,6 +41,7 @@ import javax.inject.Inject
 data class AdminUiState(
     val isLoading: Boolean = false,
     val isUploading: Boolean = false,
+    val isSaving: Boolean = false,
     val students: List<AdminStudentDto> = emptyList(),
     val courses: List<CourseDto> = emptyList(),
     val modules: List<CourseModuleDto> = emptyList(),
@@ -52,7 +56,9 @@ data class AdminUiState(
 class AdminViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val adminRepository: AdminRepository,
-    private val chatRepository: ChatRepository
+    private val chatRepository: ChatRepository,
+    private val studentRepository: StudentRepository,
+    private val documentRepository: DocumentRepository
 ) : ViewModel() {
 
     val session = authRepository.sessionState
@@ -64,28 +70,38 @@ class AdminViewModel @Inject constructor(
 
     init {
         chatRepository.subscribeToAdminInbox()
-        refreshAll()
+        refreshAll(showToast = false)
     }
 
-    fun refreshAll() {
+    private suspend fun syncLocalAppCaches() {
+        val uid = session.value?.userId ?: return
+        runCatching { studentRepository.refreshDashboardData(uid) }
+        runCatching { documentRepository.refreshDocuments() }
+    }
+
+    fun refreshAll(showToast: Boolean = true) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
-            val students = adminRepository.getStudents().getOrDefault(emptyList())
-            val courseBundle = adminRepository.getCoursesBundle().getOrNull()
-            val enrollments = adminRepository.getEnrollments().getOrDefault(emptyList())
-            val docs = adminRepository.getDocuments().getOrDefault(emptyList())
+            val studentsRes = adminRepository.getStudents()
+            val courseBundleRes = adminRepository.getCoursesBundle()
+            val enrollmentsRes = adminRepository.getEnrollments()
+            val docsRes = adminRepository.getDocuments()
             chatRepository.refreshAdminConversations()
+            syncLocalAppCaches()
 
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    students = students,
-                    courses = courseBundle?.courses ?: emptyList(),
-                    modules = courseBundle?.modules ?: emptyList(),
-                    lessons = courseBundle?.lessons ?: emptyList(),
-                    enrollments = enrollments,
-                    documents = docs
+                    students = studentsRes.getOrDefault(it.students),
+                    courses = courseBundleRes.getOrNull()?.courses ?: it.courses,
+                    modules = courseBundleRes.getOrNull()?.modules ?: it.modules,
+                    lessons = courseBundleRes.getOrNull()?.lessons ?: it.lessons,
+                    enrollments = enrollmentsRes.getOrDefault(it.enrollments),
+                    documents = docsRes.getOrDefault(it.documents)
                 )
+            }
+            if (showToast) {
+                authRepository.emitToast("Admin data synced ✓")
             }
         }
     }
@@ -96,12 +112,14 @@ class AdminViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true) }
             adminRepository.createStudent(fullName, email, tempPassword, phone)
                 .onSuccess {
-                    _uiState.update { it.copy(feedback = "Student created with forced password change.") }
-                    refreshAll()
+                    _uiState.update { it.copy(isSaving = false, feedback = "Student created with forced password change.") }
+                    authRepository.emitToast("Student created ✓")
+                    refreshAll(showToast = false)
                 }
-                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
         }
     }
 
@@ -109,10 +127,10 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             adminRepository.setStudentSuspended(userId, suspend = !currentlySuspended)
                 .onSuccess {
-                    _uiState.update {
-                        it.copy(feedback = if (currentlySuspended) "Student activated." else "Student suspended.")
-                    }
-                    refreshAll()
+                    val msg = if (currentlySuspended) "Student activated." else "Student suspended."
+                    _uiState.update { it.copy(feedback = msg) }
+                    authRepository.emitToast(msg)
+                    refreshAll(showToast = false)
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
         }
@@ -121,7 +139,10 @@ class AdminViewModel @Inject constructor(
     fun terminateSessions(userId: String) {
         viewModelScope.launch {
             adminRepository.terminateUserSessions(userId)
-                .onSuccess { _uiState.update { it.copy(feedback = "All active sessions terminated.") } }
+                .onSuccess {
+                    _uiState.update { it.copy(feedback = "All active sessions terminated.") }
+                    authRepository.emitToast("Sessions terminated ✓")
+                }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
         }
     }
@@ -133,7 +154,10 @@ class AdminViewModel @Inject constructor(
         }
         viewModelScope.launch {
             adminRepository.resetStudentPassword(userId, tempPassword)
-                .onSuccess { _uiState.update { it.copy(feedback = "Temporary password issued.") } }
+                .onSuccess {
+                    _uiState.update { it.copy(feedback = "Temporary password issued.") }
+                    authRepository.emitToast("Temporary password issued ✓")
+                }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
         }
     }
@@ -143,7 +167,8 @@ class AdminViewModel @Inject constructor(
             adminRepository.deleteStudent(userId)
                 .onSuccess {
                     _uiState.update { it.copy(feedback = "Student account deleted.") }
-                    refreshAll()
+                    authRepository.emitToast("Student deleted")
+                    refreshAll(showToast = false)
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
         }
@@ -162,6 +187,7 @@ class AdminViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true) }
             adminRepository.saveEnrollment(
                 AdminEnrollmentRequest(
                     userId = userId,
@@ -172,9 +198,10 @@ class AdminViewModel @Inject constructor(
                     verificationNotes = notes
                 )
             ).onSuccess {
-                _uiState.update { it.copy(feedback = "Enrollment updated to ${status.uppercase()}.") }
-                refreshAll()
-            }.onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                _uiState.update { it.copy(isSaving = false, feedback = "Enrollment updated to ${status.uppercase()}.") }
+                authRepository.emitToast("Enrollment ${status.uppercase()} ✓")
+                refreshAll(showToast = false)
+            }.onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
         }
     }
 
@@ -185,6 +212,7 @@ class AdminViewModel @Inject constructor(
                 .onSuccess { url ->
                     onUrlReady(url)
                     _uiState.update { it.copy(isUploading = false, feedback = "Thumbnail uploaded!") }
+                    authRepository.emitToast("Thumbnail uploaded ✓")
                 }
                 .onFailure { e ->
                     _uiState.update { it.copy(isUploading = false, error = e.message ?: "Thumbnail upload failed.") }
@@ -206,6 +234,7 @@ class AdminViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, error = null) }
             adminRepository.saveCourse(
                 title = title,
                 subtitle = subtitle,
@@ -215,9 +244,12 @@ class AdminViewModel @Inject constructor(
                 level = level,
                 thumbnailUrl = thumbnailUrl.ifBlank { null }
             ).onSuccess {
-                _uiState.update { it.copy(feedback = "Course published successfully.") }
-                refreshAll()
-            }.onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                _uiState.update { it.copy(isSaving = false, feedback = "Course published & synced everywhere!") }
+                authRepository.emitToast("Course published ✓")
+                refreshAll(showToast = false)
+            }.onFailure { e ->
+                _uiState.update { it.copy(isSaving = false, error = e.message) }
+            }
         }
     }
 
@@ -226,7 +258,8 @@ class AdminViewModel @Inject constructor(
             adminRepository.deleteCourse(courseId)
                 .onSuccess {
                     _uiState.update { it.copy(feedback = "Course deleted.") }
-                    refreshAll()
+                    authRepository.emitToast("Course deleted")
+                    refreshAll(showToast = false)
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
         }
@@ -238,12 +271,14 @@ class AdminViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true) }
             adminRepository.createModule(courseId, title, 0)
                 .onSuccess {
-                    _uiState.update { it.copy(feedback = "Module created.") }
-                    refreshAll()
+                    _uiState.update { it.copy(isSaving = false, feedback = "Module created.") }
+                    authRepository.emitToast("Module created ✓")
+                    refreshAll(showToast = false)
                 }
-                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
         }
     }
 
@@ -253,12 +288,17 @@ class AdminViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true) }
             adminRepository.createLesson(courseId, moduleId, title, youtubeUrl, isPreview)
                 .onSuccess {
-                    _uiState.update { it.copy(feedback = "YouTube lesson added.") }
-                    refreshAll()
+                    session.value?.userId?.let { uid ->
+                        runCatching { studentRepository.refreshCourseCurriculum(uid, courseId) }
+                    }
+                    _uiState.update { it.copy(isSaving = false, feedback = "YouTube lesson added & synced!") }
+                    authRepository.emitToast("YouTube lesson added ✓")
+                    refreshAll(showToast = false)
                 }
-                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
         }
     }
 
@@ -266,8 +306,10 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             adminRepository.toggleLessonLock(lessonId, !currentlyLocked)
                 .onSuccess {
-                    _uiState.update { it.copy(feedback = if (currentlyLocked) "Lesson unlocked." else "Lesson locked.") }
-                    refreshAll()
+                    val msg = if (currentlyLocked) "Lesson unlocked." else "Lesson locked."
+                    _uiState.update { it.copy(feedback = msg) }
+                    authRepository.emitToast(msg)
+                    refreshAll(showToast = false)
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
         }
@@ -290,7 +332,8 @@ class AdminViewModel @Inject constructor(
             adminRepository.uploadDocument(uri, fileName, courseId, title, category, allowDownload)
                 .onSuccess {
                     _uiState.update { it.copy(isUploading = false, feedback = "Document uploaded to Protected Vault!") }
-                    refreshAll()
+                    authRepository.emitToast("Document uploaded ✓")
+                    refreshAll(showToast = false)
                 }
                 .onFailure { e ->
                     _uiState.update { it.copy(isUploading = false, error = e.message ?: "Document upload failed.") }
@@ -303,7 +346,8 @@ class AdminViewModel @Inject constructor(
             adminRepository.deleteDocument(docId)
                 .onSuccess {
                     _uiState.update { it.copy(feedback = "Document removed from vault.") }
-                    refreshAll()
+                    authRepository.emitToast("Document deleted")
+                    refreshAll(showToast = false)
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
         }
@@ -315,11 +359,14 @@ class AdminViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true) }
             adminRepository.publishAnnouncement(title, content, targetScope, courseId)
                 .onSuccess { count ->
-                    _uiState.update { it.copy(feedback = "Announcement broadcast to $count users.") }
+                    _uiState.update { it.copy(isSaving = false, feedback = "Announcement broadcast to $count users.") }
+                    authRepository.emitToast("Broadcast sent to $count users ✓")
+                    syncLocalAppCaches()
                 }
-                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
         }
     }
 
@@ -330,6 +377,7 @@ class AdminViewModel @Inject constructor(
 
 @Composable
 fun AdminControlCenterScreen(
+    initialTab: String = "Analytics",
     onOpenConversation: (String, String) -> Unit,
     onOpenSuperAdmin: () -> Unit,
     viewModel: AdminViewModel = hiltViewModel()
@@ -351,11 +399,10 @@ fun AdminControlCenterScreen(
         return
     }
 
-    var activeTab by remember { mutableStateOf("Analytics") }
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     val tabs = listOf("Analytics", "Students", "Enrollments", "Courses & Videos", "PDF & DOCX Vault", "Inbox", "Announcements")
     val totalUnread = conversations.sumOf { it.unreadByAdmin }
 
-    // Reset password modal state
     var resetTargetStudent by remember { mutableStateOf<AdminStudentDto?>(null) }
     var resetTempPass by remember { mutableStateOf("") }
 
@@ -386,14 +433,24 @@ fun AdminControlCenterScreen(
                             modifier = Modifier.clickable { onOpenSuperAdmin() }
                         )
                     }
-                    IconButton(onClick = { viewModel.refreshAll() }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = CourseHubPalette.AuroraAqua)
-                    }
+                    AnimatedRefreshButton(
+                        isRefreshing = state.isLoading,
+                        onClick = { viewModel.refreshAll(showToast = true) }
+                    )
                 }
             }
         }
 
-        // Quick + Grant Manual Enrollment CTA (matching website top-right button)
+        if (state.isLoading) {
+            item {
+                LinearProgressIndicator(
+                    color = CourseHubPalette.AuroraAqua,
+                    trackColor = glass.glassBorder,
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp))
+                )
+            }
+        }
+
         item {
             PrismaticPillButton(
                 text = "+ Grant Manual Enrollment",
@@ -403,7 +460,6 @@ fun AdminControlCenterScreen(
             )
         }
 
-        // Command Switcher Pills
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(tabs) { tab ->
@@ -436,9 +492,15 @@ fun AdminControlCenterScreen(
             "Analytics" -> {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        LiquidGlassCard(modifier = Modifier.weight(1f)) {
+                        LiquidGlassCard(
+                            onClick = { activeTab = "Students" },
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Column {
-                                Text("Total Students", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Total Students", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
+                                    Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = CourseHubPalette.AuroraAqua, modifier = Modifier.size(15.dp))
+                                }
                                 Text("${state.students.size}", color = CourseHubPalette.AuroraAqua, style = MaterialTheme.typography.headlineMedium)
                                 Text(
                                     "${state.students.count { it.status == "active" }} active • ${state.students.count { it.status == "suspended" }} suspended",
@@ -447,9 +509,15 @@ fun AdminControlCenterScreen(
                                 )
                             }
                         }
-                        LiquidGlassCard(modifier = Modifier.weight(1f)) {
+                        LiquidGlassCard(
+                            onClick = { activeTab = "Courses & Videos" },
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Column {
-                                Text("Published Courses", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Published Courses", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
+                                    Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = CourseHubPalette.AuroraLime, modifier = Modifier.size(15.dp))
+                                }
                                 Text("${state.courses.size}", color = CourseHubPalette.AuroraLime, style = MaterialTheme.typography.headlineMedium)
                                 Text("${state.lessons.size} lessons", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                             }
@@ -458,9 +526,15 @@ fun AdminControlCenterScreen(
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        LiquidGlassCard(modifier = Modifier.weight(1f)) {
+                        LiquidGlassCard(
+                            onClick = { activeTab = "Enrollments" },
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Column {
-                                Text("Active Enrollments", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Active Enrollments", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
+                                    Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = CourseHubPalette.AuroraViolet, modifier = Modifier.size(15.dp))
+                                }
                                 Text(
                                     "${state.enrollments.count { it.status == "active" }}",
                                     color = CourseHubPalette.AuroraViolet,
@@ -469,9 +543,15 @@ fun AdminControlCenterScreen(
                                 Text("Verified seats", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                             }
                         }
-                        LiquidGlassCard(onClick = { activeTab = "Inbox" }, modifier = Modifier.weight(1f)) {
+                        LiquidGlassCard(
+                            onClick = { activeTab = "Inbox" },
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Column {
-                                Text("Unread Chats", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Unread Chats", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
+                                    Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(15.dp))
+                                }
                                 Text("$totalUnread", color = CourseHubPalette.AuroraCoral, style = MaterialTheme.typography.headlineMedium)
                                 Text("${conversations.size} open threads", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                             }
@@ -516,6 +596,7 @@ fun AdminControlCenterScreen(
                             GlassTextField(tempPass, { tempPass = it }, "Temp Password (min 8 chars)", isPassword = true)
                             PearlPrimaryButton(
                                 text = "Create Student",
+                                loading = state.isSaving,
                                 onClick = {
                                     viewModel.createStudent(fullName, email, tempPass, phone)
                                     fullName = ""; email = ""; phone = ""; tempPass = ""
@@ -615,6 +696,7 @@ fun AdminControlCenterScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 PearlPrimaryButton(
                                     text = "Grant Active",
+                                    loading = state.isSaving,
                                     onClick = {
                                         viewModel.saveEnrollment(
                                             userId = selectedStudent?.id.orEmpty(),
@@ -714,6 +796,7 @@ fun AdminControlCenterScreen(
                             GlassTextField(desc, { desc = it }, "Description", singleLine = false)
                             PearlPrimaryButton(
                                 text = "Publish Course",
+                                loading = state.isSaving,
                                 onClick = {
                                     viewModel.saveCourse(title, subtitle, price, instructor, level, thumbUrl, desc)
                                     title = ""; subtitle = ""; desc = ""; thumbUrl = ""
@@ -748,6 +831,7 @@ fun AdminControlCenterScreen(
                             GlassTextField(moduleTitle, { moduleTitle = it }, "New Module Title")
                             PrismaticPillButton(
                                 text = "Add Module",
+                                loading = state.isSaving,
                                 onClick = {
                                     viewModel.addModule(selectedCourse?.id.orEmpty(), moduleTitle)
                                     moduleTitle = ""
@@ -774,6 +858,7 @@ fun AdminControlCenterScreen(
                             }
                             PearlPrimaryButton(
                                 text = "Add YouTube Lesson",
+                                loading = state.isSaving,
                                 onClick = {
                                     viewModel.addLesson(
                                         courseId = selectedCourse?.id.orEmpty(),
@@ -989,6 +1074,7 @@ fun AdminControlCenterScreen(
                             GlassTextField(annBody, { annBody = it }, "Message Content", singleLine = false)
                             PearlPrimaryButton(
                                 text = "Broadcast Announcement",
+                                loading = state.isSaving,
                                 icon = Icons.Rounded.Campaign,
                                 onClick = {
                                     viewModel.publishAnnouncement(

@@ -105,6 +105,7 @@ fun CourseHubAppRoot(
     val updateDownloadState by settingsViewModel.downloadState.collectAsState()
 
     var activeToast by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var requestedAdminTab by remember { mutableStateOf("Analytics") }
 
     LaunchedEffect(Unit) {
         settingsViewModel.checkForUpdates(silentIfUpToDate = true)
@@ -206,7 +207,6 @@ fun CourseHubAppRoot(
                                 exitTransition = { fadeOut() },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                // Main 5-Tab Swipeable HorizontalPager (Swipe Left/Right smoothly!)
                                 composable(Routes.MAIN_TABS) {
                                     HorizontalPager(
                                         state = pagerState,
@@ -234,6 +234,7 @@ fun CourseHubAppRoot(
                                             3 -> {
                                                 if (activeSession.isAdmin) {
                                                     AdminControlCenterScreen(
+                                                        initialTab = requestedAdminTab,
                                                         onOpenConversation = { convId, name ->
                                                             navController.navigate("conversation/$convId/${Uri.encode(name)}")
                                                         },
@@ -268,7 +269,22 @@ fun CourseHubAppRoot(
                                     SuperAdminScreen(onBack = { navController.popBackStack() })
                                 }
                                 composable(Routes.NOTIFICATIONS) {
-                                    NotificationsScreen(onBack = { navController.popBackStack() })
+                                    NotificationsScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onNotificationClick = { notif ->
+                                            val link = notif.linkUrl.orEmpty()
+                                            val convMatch = Regex("conversationId=([a-zA-Z0-9-]+)").find(link)?.groupValues?.getOrNull(1)
+                                            if (convMatch != null) {
+                                                navController.popBackStack()
+                                                navController.navigate("conversation/$convMatch/${Uri.encode(notif.title)}")
+                                            } else if (activeSession.isAdmin) {
+                                                requestedAdminTab = "Inbox"
+                                                jumpToTab(3)
+                                            } else {
+                                                jumpToTab(3)
+                                            }
+                                        }
+                                    )
                                 }
                                 composable(
                                     route = Routes.COURSE_DETAIL,

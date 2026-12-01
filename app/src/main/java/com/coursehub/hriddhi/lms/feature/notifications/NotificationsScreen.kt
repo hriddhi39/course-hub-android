@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CircleNotifications
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,6 +41,7 @@ class NotificationsViewModel @Inject constructor(
 @Composable
 fun NotificationsScreen(
     onBack: () -> Unit,
+    onNotificationClick: (CachedNotificationEntity) -> Unit,
     viewModel: NotificationsViewModel = hiltViewModel()
 ) {
     val itemsList by viewModel.notifications.collectAsState()
@@ -67,10 +69,13 @@ fun NotificationsScreen(
         } else {
             items(itemsList, key = { it.id }) { n ->
                 LiquidGlassCard(
-                    onClick = { viewModel.markRead(n.id) },
+                    onClick = {
+                        viewModel.markRead(n.id)
+                        onNotificationClick(n)
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(
                             Icons.Rounded.CircleNotifications,
                             contentDescription = null,
@@ -78,11 +83,12 @@ fun NotificationsScreen(
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Text(n.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                Text(n.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary, modifier = Modifier.weight(1f))
                                 if (!n.isRead) GlassBadge("New", CourseHubPalette.AuroraLime)
                             }
                             Text(n.message, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                         }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "Open", tint = glass.textSecondary)
                     }
                 }
             }
