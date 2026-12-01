@@ -41,7 +41,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Firebase Cloud Messaging Service for Admin & Student Push Notifications -->
         <service
             android:name=".feature.notifications.CourseHubFirebaseMessagingService"
             android:exported="false">
@@ -57,7 +56,6 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="admin_student_messages" />
 
-        <!-- FileProvider for verified APK installation and offline document viewing -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -68,7 +66,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Custom WorkManager initializer for HiltWorkerFactory -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

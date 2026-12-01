@@ -5,7 +5,7 @@
     </style>
 
     <style name="Theme.CourseHub.Starting" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#07090F</item>
+        <item name="windowSplashScreenBackground">#070B19</item>
         <item name="postSplashScreenTheme">@style/Theme.CourseHub</item>
     </style>
 </resources>

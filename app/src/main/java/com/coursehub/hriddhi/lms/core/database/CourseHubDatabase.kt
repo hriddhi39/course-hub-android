@@ -15,6 +15,7 @@ import javax.inject.Singleton
     entities = [
         CachedCourseEntity::class,
         CachedLessonEntity::class,
+        CachedBookmarkEntity::class,
         CachedDocumentEntity::class,
         CachedConversationEntity::class,
         CachedMessageEntity::class,
@@ -23,11 +24,12 @@ import javax.inject.Singleton
         PendingActionEntity::class,
         ChatDraftEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class CourseHubDatabase : RoomDatabase() {
     abstract fun courseDao(): CourseDao
+    abstract fun bookmarkDao(): BookmarkDao
     abstract fun documentDao(): DocumentDao
     abstract fun chatDao(): ChatDao
     abstract fun notificationDao(): NotificationDao
@@ -47,6 +49,7 @@ object DatabaseModule {
         ).fallbackToDestructiveMigration().build()
 
     @Provides fun provideCourseDao(db: CourseHubDatabase): CourseDao = db.courseDao()
+    @Provides fun provideBookmarkDao(db: CourseHubDatabase): BookmarkDao = db.bookmarkDao()
     @Provides fun provideDocumentDao(db: CourseHubDatabase): DocumentDao = db.documentDao()
     @Provides fun provideChatDao(db: CourseHubDatabase): ChatDao = db.chatDao()
     @Provides fun provideNotificationDao(db: CourseHubDatabase): NotificationDao = db.notificationDao()

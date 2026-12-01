@@ -34,10 +34,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 object ChatDeduplicator {
-    /**
-     * Merges incoming realtime or server messages into existing list without duplicates,
-     * replacing optimistic local rows when confirmed by server.
-     */
     fun mergeWithoutDuplicates(
         existing: List<CachedMessageEntity>,
         incoming: CachedMessageEntity
@@ -119,11 +115,9 @@ class ChatRepository @Inject constructor(
                 )
             }
         )
+        Unit
     }
 
-    /**
-     * Loads initial page or older page (cursor pagination) without refetching entire history on realtime events.
-     */
     suspend fun loadMessagesPage(conversationId: String, before: String? = null, limit: Int = 40): Result<Boolean> =
         runCatching {
             val res = api.getChatMessages(conversationId, before = before, limit = limit)
@@ -145,10 +139,6 @@ class ChatRepository @Inject constructor(
             res.hasMore
         }
 
-    /**
-     * Optimistic message sending: renders immediately as SENDING, posts to server (which triggers FCM push
-     * to admins when sender is student), reconciles server UUID on success, or marks FAILED with retry.
-     */
     suspend fun sendMessageOptimistic(
         conversationId: String,
         senderId: String,
@@ -211,6 +201,7 @@ class ChatRepository @Inject constructor(
                     createdAt = m.createdAt
                 )
             )
+            Unit
         }.onFailure {
             chatDao.upsertMessage(localMsg.copy(deliveryState = "FAILED"))
         }
@@ -256,10 +247,6 @@ class ChatRepository @Inject constructor(
     suspend fun getDraft(conversationId: String): String =
         chatDao.getDraft(conversationId)?.draftText ?: ""
 
-    /**
-     * Incremental Realtime listener for an open conversation: processes single INSERT events
-     * without refetching conversation history.
-     */
     fun subscribeToConversation(conversationId: String) {
         if (subscribedConversationId == conversationId) return
         subscribedConversationId = conversationId
@@ -274,27 +261,26 @@ class ChatRepository @Inject constructor(
                 inserts.collect { action ->
                     val dto = runCatching { action.decodeRecord<DirectMessageDto>() }.getOrNull() ?: return@collect
                     if (dto.conversationId != conversationId) return@collect
-                    chatDao.upsertMessage(
-                        CachedMessageEntity(
-                            id = dto.id,
-                            conversationId = dto.conversationId,
-                            senderId = dto.senderId,
-                            senderRole = dto.senderRole,
-                            body = dto.body,
-                            attachmentPath = dto.attachmentPath,
-                            signedAttachmentUrl = dto.signedAttachmentUrl,
-                            deliveryState = "SENT",
-                            createdAt = dto.createdAt
-                        )
+                    val incoming = CachedMessageEntity(
+                        id = dto.id,
+                        conversationId = dto.conversationId,
+                        senderId = dto.senderId,
+                        senderRole = dto.senderRole,
+                        body = dto.body,
+                        attachmentPath = dto.attachmentPath,
+                        signedAttachmentUrl = dto.signedAttachmentUrl,
+                        deliveryState = "SENT",
+                        createdAt = dto.createdAt
                     )
+                    val existing = chatDao.getMessagesSnapshot(conversationId)
+                    val merged = ChatDeduplicator.mergeWithoutDuplicates(existing, incoming)
+                    chatDao.clearMessagesForConversation(conversationId)
+                    chatDao.upsertMessages(merged)
                 }
             }
         }
     }
 
-    /**
-     * Live Admin Inbox watcher: updates unread badges & previews automatically in real time.
-     */
     fun subscribeToAdminInbox() {
         if (adminInboxSubscribed) return
         adminInboxSubscribed = true

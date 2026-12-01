@@ -50,6 +50,9 @@ class DocumentsViewModel @Inject constructor(
     private val _openedFile = MutableStateFlow<File?>(null)
     val openedFile: StateFlow<File?> = _openedFile.asStateFlow()
 
+    private val _docxParagraphs = MutableStateFlow<List<String>>(emptyList())
+    val docxParagraphs: StateFlow<List<String>> = _docxParagraphs.asStateFlow()
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -68,8 +71,14 @@ class DocumentsViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoadingDoc.value = true
             _statusMessage.value = null
+            _docxParagraphs.value = emptyList()
             documentRepository.fetchDocumentForViewing(docId, saveOffline)
-                .onSuccess { _openedFile.value = it }
+                .onSuccess { file ->
+                    _openedFile.value = file
+                    if (file.extension.equals("docx", ignoreCase = true)) {
+                        _docxParagraphs.value = documentRepository.extractDocxParagraphs(file)
+                    }
+                }
                 .onFailure { _statusMessage.value = it.message ?: "Unable to open document." }
             _isLoadingDoc.value = false
         }
@@ -77,9 +86,9 @@ class DocumentsViewModel @Inject constructor(
 
     fun downloadOffline(docId: String) {
         viewModelScope.launch {
-            _statusMessage.value = "Downloading for offline access..."
+            _statusMessage.value = "Caching for offline in-app reading..."
             documentRepository.fetchDocumentForViewing(docId, saveForOffline = true)
-                .onSuccess { _statusMessage.value = "Saved for offline reading." }
+                .onSuccess { _statusMessage.value = "Saved securely inside app vault." }
                 .onFailure { _statusMessage.value = it.message ?: "Download failed." }
         }
     }
@@ -93,6 +102,7 @@ class DocumentsViewModel @Inject constructor(
 
     fun clearOpenedFile() {
         _openedFile.value = null
+        _docxParagraphs.value = emptyList()
     }
 }
 
@@ -116,9 +126,9 @@ fun DocumentsVaultScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Protected Document Vault", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
-                    Text("Authorized PDF & DOCX library with offline access", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                    Text("In-app watermarked PDF & DOCX reader", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                 }
                 IconButton(onClick = { viewModel.refresh() }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = CourseHubPalette.AuroraAqua)
@@ -126,17 +136,13 @@ fun DocumentsVaultScreen(
             }
         }
 
-        status?.let { msg ->
-            item {
-                GlassBadge(msg, CourseHubPalette.AuroraAqua)
-            }
-        }
+        status?.let { msg -> item { GlassBadge(msg, CourseHubPalette.AuroraAqua) } }
 
         if (docs.isEmpty()) {
             item {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "No documents available yet. Documents unlock automatically once you are enrolled in a course.",
+                        "No documents available yet. Study materials unlock automatically when you are enrolled in a course.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glass.textSecondary
                     )
@@ -149,9 +155,9 @@ fun DocumentsVaultScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                if (doc.fileType == "pdf") Icons.Rounded.PictureAsPdf else Icons.Rounded.Description,
+                                if (doc.fileType.equals("pdf", ignoreCase = true)) Icons.Rounded.PictureAsPdf else Icons.Rounded.Description,
                                 contentDescription = null,
-                                tint = if (doc.fileType == "pdf") CourseHubPalette.AuroraCoral else CourseHubPalette.AuroraAqua,
+                                tint = if (doc.fileType.equals("pdf", ignoreCase = true)) CourseHubPalette.AuroraCoral else CourseHubPalette.AuroraAqua,
                                 modifier = Modifier.size(28.dp)
                             )
                             Spacer(Modifier.width(12.dp))
@@ -172,7 +178,7 @@ fun DocumentsVaultScreen(
                                 ) {
                                     Icon(
                                         if (isDownloaded) Icons.Rounded.OfflinePin else Icons.Rounded.Download,
-                                        contentDescription = "Offline download",
+                                        contentDescription = "Offline cache",
                                         tint = if (isDownloaded) CourseHubPalette.AuroraLime else CourseHubPalette.AuroraAqua
                                     )
                                 }
@@ -200,10 +206,10 @@ fun ProtectedDocumentViewerScreen(
     onBack: () -> Unit,
     viewModel: DocumentsViewModel = hiltViewModel()
 ) {
-    // Enforce FLAG_SECURE for protected course PDFs/DOCX
     SecureScreenEffect(enabled = true)
 
     val file by viewModel.openedFile.collectAsState()
+    val docxParagraphs by viewModel.docxParagraphs.collectAsState()
     val loading by viewModel.isLoadingDoc.collectAsState()
     val error by viewModel.statusMessage.collectAsState()
     val session by viewModel.session.collectAsState()
@@ -218,7 +224,7 @@ fun ProtectedDocumentViewerScreen(
         val current = file ?: return@LaunchedEffect
         if (current.extension.equals("pdf", ignoreCase = true)) {
             pages = withContext(Dispatchers.IO) {
-                renderPdfPages(current, maxPages = 35)
+                renderPdfPages(current, maxPages = 40)
             }
         }
     }
@@ -274,11 +280,27 @@ fun ProtectedDocumentViewerScreen(
                         }
                     }
                 }
+                docxParagraphs.isNotEmpty() -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        item {
+                            GlassBadge("Protected Native DOCX Reader", CourseHubPalette.AuroraAqua)
+                        }
+                        items(docxParagraphs) { para ->
+                            LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
+                                Text(para, style = MaterialTheme.typography.bodyLarge, color = glass.textPrimary)
+                            }
+                        }
+                    }
+                }
                 file != null -> {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         LiquidGlassCard {
                             Text(
-                                "DOCX authorized and cached securely (${file?.name}). Convert lecture slides to PDF for inline multi-page preview.",
+                                "Protected file loaded (${file?.name}). No readable text/pages found.",
                                 color = glass.textPrimary
                             )
                         }
@@ -287,12 +309,12 @@ fun ProtectedDocumentViewerScreen(
             }
         }
 
-        // Dynamic moving watermark matching the website vault
         session?.let { s ->
             if (s.settings.featureToggles.dynamicWatermark) {
                 DynamicWatermarkOverlay(
                     email = s.profile.email,
-                    userId = s.userId
+                    userId = s.userId,
+                    fullName = s.profile.fullName
                 )
             }
         }

@@ -5,6 +5,8 @@ import android.net.Uri
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
 import com.coursehub.hriddhi.lms.data.model.*
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -16,7 +18,8 @@ import javax.inject.Singleton
 @Singleton
 class AdminRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val api: CourseHubApi
+    private val api: CourseHubApi,
+    private val supabase: SupabaseClient
 ) {
     suspend fun getStudents(): Result<List<AdminStudentDto>> = runCatching {
         api.getAdminStudents().students
@@ -74,20 +77,39 @@ class AdminRepository @Inject constructor(
         api.getAdminCourses()
     }
 
+    suspend fun uploadThumbnailImage(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri) ?: "image/jpeg"
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Unable to read selected thumbnail image.")
+            require(bytes.size <= 5 * 1024 * 1024) { "Thumbnail must be under 5 MB." }
+            val ext = mime.substringAfter("/", "jpg")
+            val path = "course_thumb_${System.currentTimeMillis()}.$ext"
+            val bucket = supabase.storage.from("course-thumbnails")
+            bucket.upload(path, bytes) { upsert = true }
+            bucket.publicUrl(path)
+        }
+    }
+
     suspend fun saveCourse(
+        id: String? = null,
         title: String,
         subtitle: String,
         description: String,
         price: Double,
         instructorName: String,
-        level: String
+        level: String,
+        thumbnailUrl: String? = null
     ): Result<Unit> = runCatching {
         api.performCourseAction(
             AdminCourseActionRequest(
                 entity = "course",
+                id = id,
                 title = title.trim(),
                 subtitle = subtitle.trim().ifBlank { null },
                 description = description.trim(),
+                thumbnail_url = thumbnailUrl?.trim()?.ifBlank { null },
                 price = price,
                 instructor_name = instructorName.trim().ifBlank { "Course Hub Faculty" },
                 level = level,

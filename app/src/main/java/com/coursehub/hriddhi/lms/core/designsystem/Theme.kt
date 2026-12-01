@@ -1,6 +1,8 @@
 package com.coursehub.hriddhi.lms.core.designsystem
 
 import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -21,24 +24,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Exact Course Hub Palette from tailwind.config.ts & globals.css
 object CourseHubPalette {
-    val Obsidian950 = Color(0xFF07090F)
-    val Obsidian900 = Color(0xFF0B0F1A)
-    val Obsidian850 = Color(0xFF101624)
-    val Obsidian800 = Color(0xFF151D30)
+    // Deep Obsidian-Indigo Glass matching Course Hub Web
+    val Obsidian950 = Color(0xFF070B19)
+    val Obsidian900 = Color(0xFF0C1329)
+    val Obsidian850 = Color(0xFF131D3B)
+    val Obsidian800 = Color(0xFF1B2852)
 
-    val LightBase = Color(0xFFF2F5FB)
+    val LightBase = Color(0xFFEEF3FC)
     val LightTextPrimary = Color(0xFF0B1120)
     val LightTextSecondary = Color(0xFF475569)
 
     val DarkTextPrimary = Color(0xFFF8FAFC)
-    val DarkTextSecondary = Color(0xFF94A3B8)
+    val DarkTextSecondary = Color(0xFFA5B4CE)
 
-    // 4-Color Prismatic Aura
+    // Luminous Pearl CTA
+    val PearlWhite = Color(0xFFF8FAFC)
+    val PearlInk = Color(0xFF0B1120)
+
+    // Refined Prismatic Accents
     val AuroraLime = Color(0xFFA3E635)
     val AuroraMint = Color(0xFF34D399)
     val AuroraAqua = Color(0xFF38BDF8)
+    val AuroraIndigo = Color(0xFF4F6EF7)
     val AuroraViolet = Color(0xFFA855F7)
     val AuroraAmber = Color(0xFFFB923C)
     val AuroraCoral = Color(0xFFFB7185)
@@ -65,35 +73,35 @@ data class GlassColors(
 private val DarkGlassColors = GlassColors(
     isDark = true,
     baseBg = CourseHubPalette.Obsidian950,
-    cardGradientStart = Color(0x14FFFFFF),
-    cardGradientMid = Color(0xB3101624),
-    cardGradientEnd = Color(0xD90B0F1A),
-    elevatedSurface = Color(0xC2111726),
-    glassBorder = Color(0x21FFFFFF),
-    specularHighlight = Color(0x28FFFFFF),
+    cardGradientStart = Color(0x1EFFFFFF),
+    cardGradientMid = Color(0xBF141F42),
+    cardGradientEnd = Color(0xE00C1329),
+    elevatedSurface = Color(0xCC131E3E),
+    glassBorder = Color(0x2BFFFFFF),
+    specularHighlight = Color(0x40FFFFFF),
     textPrimary = CourseHubPalette.DarkTextPrimary,
     textSecondary = CourseHubPalette.DarkTextSecondary,
-    aura1 = CourseHubPalette.AuroraLime.copy(alpha = 0.16f),
-    aura2 = CourseHubPalette.AuroraAqua.copy(alpha = 0.18f),
-    aura3 = CourseHubPalette.AuroraViolet.copy(alpha = 0.18f),
-    aura4 = CourseHubPalette.AuroraAmber.copy(alpha = 0.15f)
+    aura1 = CourseHubPalette.AuroraIndigo.copy(alpha = 0.28f),
+    aura2 = CourseHubPalette.AuroraAqua.copy(alpha = 0.20f),
+    aura3 = CourseHubPalette.AuroraViolet.copy(alpha = 0.22f),
+    aura4 = CourseHubPalette.AuroraLime.copy(alpha = 0.10f)
 )
 
 private val LightGlassColors = GlassColors(
     isDark = false,
     baseBg = CourseHubPalette.LightBase,
-    cardGradientStart = Color(0xE6FFFFFF),
-    cardGradientMid = Color(0xCCF4F8FF),
-    cardGradientEnd = Color(0xBFEAF0FB),
-    elevatedSurface = Color(0xD9FFFFFF),
-    glassBorder = Color(0x1F0F172A),
-    specularHighlight = Color(0xE6FFFFFF),
+    cardGradientStart = Color(0xEBFFFFFF),
+    cardGradientMid = Color(0xD4F4F8FF),
+    cardGradientEnd = Color(0xC7E6EEFC),
+    elevatedSurface = Color(0xE0FFFFFF),
+    glassBorder = Color(0x220F172A),
+    specularHighlight = Color(0xF0FFFFFF),
     textPrimary = CourseHubPalette.LightTextPrimary,
     textSecondary = CourseHubPalette.LightTextSecondary,
-    aura1 = CourseHubPalette.AuroraLime.copy(alpha = 0.22f),
-    aura2 = CourseHubPalette.AuroraAqua.copy(alpha = 0.22f),
-    aura3 = CourseHubPalette.AuroraViolet.copy(alpha = 0.19f),
-    aura4 = CourseHubPalette.AuroraAmber.copy(alpha = 0.19f)
+    aura1 = CourseHubPalette.AuroraIndigo.copy(alpha = 0.18f),
+    aura2 = CourseHubPalette.AuroraAqua.copy(alpha = 0.20f),
+    aura3 = CourseHubPalette.AuroraViolet.copy(alpha = 0.16f),
+    aura4 = CourseHubPalette.AuroraMint.copy(alpha = 0.14f)
 )
 
 val LocalGlassColors = compositionLocalOf { DarkGlassColors }
@@ -116,7 +124,7 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF0284C7),
+    primary = Color(0xFF1D4ED8),
     onPrimary = Color.White,
     secondary = Color(0xFF7C3AED),
     onSecondary = Color.White,
@@ -137,20 +145,21 @@ private val CourseHubTypography = Typography(
         fontWeight = FontWeight.ExtraBold,
         fontSize = 28.sp,
         lineHeight = 34.sp,
-        letterSpacing = (-0.5).sp
+        letterSpacing = (-0.6).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 22.sp,
         lineHeight = 28.sp,
-        letterSpacing = (-0.3).sp
+        letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
-        lineHeight = 24.sp
+        lineHeight = 24.sp,
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -202,7 +211,16 @@ fun CourseHubTheme(
         }.getOrDefault(false)
     }
 
-    val glassColors = if (darkTheme) DarkGlassColors else LightGlassColors
+    val targetGlass = if (darkTheme) DarkGlassColors else LightGlassColors
+    val animBaseBg by animateColorAsState(targetGlass.baseBg, tween(350), label = "baseBg")
+    val animTextPrimary by animateColorAsState(targetGlass.textPrimary, tween(350), label = "textP")
+    val animTextSecondary by animateColorAsState(targetGlass.textSecondary, tween(350), label = "textS")
+
+    val glassColors = targetGlass.copy(
+        baseBg = animBaseBg,
+        textPrimary = animTextPrimary,
+        textSecondary = animTextSecondary
+    )
 
     CompositionLocalProvider(
         LocalGlassColors provides glassColors,

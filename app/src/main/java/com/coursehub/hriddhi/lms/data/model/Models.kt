@@ -2,7 +2,6 @@ package com.coursehub.hriddhi.lms.data.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
@@ -295,7 +294,6 @@ data class SecurityEventDto(
     @SerialName("created_at") val createdAt: String = ""
 )
 
-// API Request / Response Wrappers
 @Serializable data class OkResponse(val ok: Boolean = true, val error: String? = null)
 @Serializable data class DocumentAccessResponse(val signedUrl: String, val allowDownload: Boolean = false, val fileType: String = "pdf")
 @Serializable data class ChatMessagesResponse(val messages: List<DirectMessageDto> = emptyList(), val hasMore: Boolean = false, val oldestTimestamp: String? = null)
@@ -342,6 +340,7 @@ data class SecurityEventDto(
     val title: String? = null,
     val subtitle: String? = null,
     val description: String? = null,
+    val thumbnail_url: String? = null,
     val price: Double? = null,
     val discounted_price: Double? = null,
     val currency: String? = null,
@@ -359,6 +358,14 @@ data class SecurityEventDto(
     val is_published: Boolean? = null
 )
 @Serializable data class DeleteDocumentRequest(val id: String)
+
+@Serializable
+data class CachedSessionEnvelope(
+    val userId: String,
+    val profile: ProfileDto,
+    val roles: List<String>,
+    val settings: PlatformSettingsDto
+)
 
 enum class AppRole(val wire: String) {
     SUPER_ADMIN("super_admin"),

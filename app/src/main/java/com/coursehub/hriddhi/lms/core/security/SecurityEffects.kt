@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.coursehub.hriddhi.lms.core.designsystem.LocalReducedMotion
 import kotlin.math.roundToInt
 
-private fun Context.findActivity(): Activity? {
+fun Context.findActivity(): Activity? {
     var ctx = this
     while (ctx is ContextWrapper) {
         if (ctx is Activity) return ctx
@@ -38,8 +38,7 @@ private fun Context.findActivity(): Activity? {
 }
 
 /**
- * Applies Android FLAG_SECURE on protected screens to block standard Android screenshots,
- * OS screen recording of protected windows, and recent-task thumbnail captures where supported.
+ * Applies Android FLAG_SECURE on protected screens to block screenshots & OS screen recording.
  */
 @Composable
 fun SecureScreenEffect(enabled: Boolean = true) {
@@ -58,7 +57,7 @@ fun SecureScreenEffect(enabled: Boolean = true) {
 }
 
 object WatermarkFormatter {
-    fun maskEmailForWatermark(email: String, userId: String): String {
+    fun maskEmailForWatermark(email: String, userId: String, fullName: String = ""): String {
         val parts = email.split("@")
         val name = parts.getOrNull(0).orEmpty()
         val domain = parts.getOrNull(1) ?: "coursehub"
@@ -68,7 +67,8 @@ object WatermarkFormatter {
             "user"
         }
         val shortId = userId.take(8).uppercase()
-        return "$safeName@$domain • ID:$shortId"
+        val prefix = fullName.trim().takeIf { it.isNotBlank() }?.let { "$it • " } ?: ""
+        return "$prefix$safeName@$domain • ID:$shortId"
     }
 }
 
@@ -76,14 +76,15 @@ object WatermarkFormatter {
 fun DynamicWatermarkOverlay(
     email: String,
     userId: String,
+    fullName: String = "",
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val watermark = WatermarkFormatter.maskEmailForWatermark(email, userId)
+    val watermark = WatermarkFormatter.maskEmailForWatermark(email, userId, fullName)
     val transition = rememberInfiniteTransition(label = "watermarkDrift")
     val driftX by transition.animateFloat(
-        initialValue = -60f,
-        targetValue = 60f,
+        initialValue = -55f,
+        targetValue = 55f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 12000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -91,8 +92,8 @@ fun DynamicWatermarkOverlay(
         label = "wmX"
     )
     val driftY by transition.animateFloat(
-        initialValue = -90f,
-        targetValue = 90f,
+        initialValue = -70f,
+        targetValue = 70f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 15000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -104,7 +105,7 @@ fun DynamicWatermarkOverlay(
         Text(
             text = watermark,
             color = Color.White.copy(alpha = 0.22f),
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .align(Alignment.Center)
@@ -112,7 +113,7 @@ fun DynamicWatermarkOverlay(
                     if (reducedMotion) IntOffset.Zero
                     else IntOffset(driftX.roundToInt(), driftY.roundToInt())
                 }
-                .rotate(-22f)
+                .rotate(-20f)
         )
     }
 }

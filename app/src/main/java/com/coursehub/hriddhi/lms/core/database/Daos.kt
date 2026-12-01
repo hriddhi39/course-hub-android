@@ -34,6 +34,24 @@ interface CourseDao {
 }
 
 @Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM cached_bookmarks ORDER BY createdAtMs DESC")
+    fun observeBookmarks(): Flow<List<CachedBookmarkEntity>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM cached_bookmarks WHERE lessonId = :lessonId)")
+    fun isBookmarked(lessonId: String): Flow<Boolean>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBookmark(bookmark: CachedBookmarkEntity)
+
+    @Query("DELETE FROM cached_bookmarks WHERE lessonId = :lessonId")
+    suspend fun removeBookmark(lessonId: String)
+
+    @Query("DELETE FROM cached_bookmarks")
+    suspend fun clearBookmarks()
+}
+
+@Dao
 interface DocumentDao {
     @Query("SELECT * FROM cached_documents ORDER BY createdAt DESC")
     fun observeAllDocuments(): Flow<List<CachedDocumentEntity>>
@@ -71,6 +89,9 @@ interface ChatDao {
     @Query("SELECT * FROM cached_messages WHERE conversationId = :conversationId ORDER BY createdAt ASC")
     fun observeMessages(conversationId: String): Flow<List<CachedMessageEntity>>
 
+    @Query("SELECT * FROM cached_messages WHERE conversationId = :conversationId ORDER BY createdAt ASC")
+    suspend fun getMessagesSnapshot(conversationId: String): List<CachedMessageEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMessages(messages: List<CachedMessageEntity>)
 
@@ -79,6 +100,9 @@ interface ChatDao {
 
     @Query("DELETE FROM cached_messages WHERE id = :id")
     suspend fun deleteMessageById(id: String)
+
+    @Query("DELETE FROM cached_messages WHERE conversationId = :conversationId")
+    suspend fun clearMessagesForConversation(conversationId: String)
 
     @Query("SELECT * FROM chat_drafts WHERE conversationId = :conversationId")
     suspend fun getDraft(conversationId: String): ChatDraftEntity?

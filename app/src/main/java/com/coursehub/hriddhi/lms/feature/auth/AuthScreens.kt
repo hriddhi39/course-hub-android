@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -11,7 +13,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -62,8 +68,32 @@ class AuthViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = AuthUiState(isLoading = true)
             authRepository.signUp(fullName, email, password)
-                .onSuccess { _uiState.value = AuthUiState(successMessage = "Account created successfully!") }
+                .onSuccess { session ->
+                    val msg = if (session == null) {
+                        "Account created! Please check your email to verify before signing in."
+                    } else {
+                        "Account created successfully!"
+                    }
+                    _uiState.value = AuthUiState(successMessage = msg)
+                }
                 .onFailure { _uiState.value = AuthUiState(error = it.message ?: "Registration failed.") }
+        }
+    }
+
+    fun sendPasswordReset(email: String) {
+        if (email.isBlank() || !email.contains("@")) {
+            _uiState.value = AuthUiState(error = "Enter your email address first to reset password.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(isLoading = true)
+            authRepository.sendPasswordResetEmail(email)
+                .onSuccess {
+                    _uiState.value = AuthUiState(
+                        successMessage = "Password reset link sent to $email. Check your inbox."
+                    )
+                }
+                .onFailure { _uiState.value = AuthUiState(error = it.message ?: "Could not send reset email.") }
         }
     }
 
@@ -88,8 +118,8 @@ class AuthViewModel @Inject constructor(
         viewModelScope.launch { authRepository.signOut() }
     }
 
-    fun clearError() {
-        _uiState.value = _uiState.value.copy(error = null)
+    fun clearMessages() {
+        _uiState.value = _uiState.value.copy(error = null, successMessage = null)
     }
 }
 
@@ -100,6 +130,7 @@ fun LoginScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val glass = LocalGlassColors.current
+    val focusManager = LocalFocusManager.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
@@ -111,59 +142,92 @@ fun LoginScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
-            PrismaticAvatarRing(initials = "CH", size = 68.dp)
-            Spacer(Modifier.height(16.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PrismaticAvatarRing(initials = "CH", size = 56.dp)
+                Text(
+                    text = "Course Hub",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = glass.textPrimary
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             Text(
-                text = "Course Hub",
-                style = MaterialTheme.typography.headlineLarge,
+                text = "Welcome Back",
+                style = MaterialTheme.typography.headlineMedium,
                 color = glass.textPrimary
             )
             Text(
-                text = "Liquid Glass Native Learning Portal",
+                text = "Sign in to access your enrolled courses and portal.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = glass.textSecondary
+                color = glass.textSecondary,
+                textAlign = TextAlign.Center
             )
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(24.dp))
 
             if (!AppConfig.isSupabaseConfigured) {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Configuration needed: Add SUPABASE_URL and SUPABASE_ANON_KEY to local.properties before signing in.",
+                        text = "Configuration needed: Add SUPABASE_URL and SUPABASE_ANON_KEY to GitHub Secrets or local.properties.",
                         color = CourseHubPalette.AuroraAmber,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
             }
 
             LiquidGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(20.dp)
+                contentPadding = PaddingValues(22.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(
-                        text = "Sign In",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = glass.textPrimary
-                    )
                     GlassTextField(
                         value = email,
-                        onValueChange = { email = it; viewModel.clearError() },
-                        label = "Email Address",
+                        onValueChange = { email = it; viewModel.clearMessages() },
+                        label = "Email address",
                         placeholder = "student@example.com",
-                        leadingIcon = Icons.Rounded.Email
+                        leadingIcon = Icons.Rounded.Email,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                        )
                     )
                     GlassTextField(
                         value = password,
-                        onValueChange = { password = it; viewModel.clearError() },
+                        onValueChange = { password = it; viewModel.clearMessages() },
                         label = "Password",
                         isPassword = true,
-                        leadingIcon = Icons.Rounded.Lock
+                        leadingIcon = Icons.Rounded.Lock,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                focusManager.clearFocus()
+                                viewModel.signIn(email, password)
+                            }
+                        )
                     )
+
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        Text(
+                            text = "Forgot password?",
+                            color = CourseHubPalette.AuroraAqua,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.clickable { viewModel.sendPasswordReset(email) }
+                        )
+                    }
 
                     AnimatedVisibility(visible = state.error != null) {
                         Text(
@@ -173,21 +237,32 @@ fun LoginScreen(
                         )
                     }
 
-                    PrismaticPillButton(
+                    AnimatedVisibility(visible = state.successMessage != null) {
+                        Text(
+                            text = state.successMessage.orEmpty(),
+                            color = CourseHubPalette.AuroraLime,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+
+                    PearlPrimaryButton(
                         text = "Sign In",
                         loading = state.isLoading,
                         icon = Icons.Rounded.Login,
-                        onClick = { viewModel.signIn(email, password) },
+                        onClick = {
+                            focusManager.clearFocus()
+                            viewModel.signIn(email, password)
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     Row(
                         horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                     ) {
                         Text("New to Course Hub? ", color = glass.textSecondary, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Create Account",
+                            text = "Create an account",
                             color = CourseHubPalette.AuroraAqua,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodyMedium,
@@ -207,6 +282,7 @@ fun RegisterScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val glass = LocalGlassColors.current
+    val focusManager = LocalFocusManager.current
     var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -219,33 +295,43 @@ fun RegisterScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp)
         ) {
             LiquidGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(20.dp)
+                contentPadding = PaddingValues(22.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("Create Student Account", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                    Text("Create Free Student Account", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
                     GlassTextField(
                         value = fullName,
-                        onValueChange = { fullName = it },
+                        onValueChange = { fullName = it; viewModel.clearMessages() },
                         label = "Full Name",
-                        leadingIcon = Icons.Rounded.Person
+                        leadingIcon = Icons.Rounded.Person,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) })
                     )
                     GlassTextField(
                         value = email,
-                        onValueChange = { email = it },
+                        onValueChange = { email = it; viewModel.clearMessages() },
                         label = "Email Address",
-                        leadingIcon = Icons.Rounded.Email
+                        leadingIcon = Icons.Rounded.Email,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) })
                     )
                     GlassTextField(
                         value = password,
-                        onValueChange = { password = it },
+                        onValueChange = { password = it; viewModel.clearMessages() },
                         label = "Password (min 8 chars)",
                         isPassword = true,
-                        leadingIcon = Icons.Rounded.Lock
+                        leadingIcon = Icons.Rounded.Lock,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            focusManager.clearFocus()
+                            viewModel.signUp(fullName, email, password)
+                        })
                     )
                     state.error?.let {
                         Text(it, color = CourseHubPalette.AuroraCoral, style = MaterialTheme.typography.bodyMedium)
@@ -253,10 +339,13 @@ fun RegisterScreen(
                     state.successMessage?.let {
                         Text(it, color = CourseHubPalette.AuroraLime, style = MaterialTheme.typography.bodyMedium)
                     }
-                    PrismaticPillButton(
-                        text = "Register",
+                    PearlPrimaryButton(
+                        text = "Create Account",
                         loading = state.isLoading,
-                        onClick = { viewModel.signUp(fullName, email, password) },
+                        onClick = {
+                            focusManager.clearFocus()
+                            viewModel.signUp(fullName, email, password)
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
@@ -287,9 +376,11 @@ fun ForcePasswordChangeScreen(viewModel: AuthViewModel = hiltViewModel()) {
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp)
         ) {
-            LiquidGlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(22.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     GlassBadge("Security Action Required", CourseHubPalette.AuroraAmber)
                     Text("Set a Private Password", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
@@ -311,7 +402,7 @@ fun ForcePasswordChangeScreen(viewModel: AuthViewModel = hiltViewModel()) {
                         isPassword = true
                     )
                     state.error?.let { Text(it, color = CourseHubPalette.AuroraCoral) }
-                    PrismaticPillButton(
+                    PearlPrimaryButton(
                         text = "Update Password",
                         loading = state.isLoading,
                         onClick = { viewModel.updateForcedPassword(newPassword, confirm) },
@@ -341,7 +432,7 @@ fun SuspendedAccountScreen(reason: String?, onSignOut: () -> Unit) {
                         color = glass.textSecondary,
                         textAlign = TextAlign.Center
                     )
-                    PrismaticPillButton(text = "Sign Out", onClick = onSignOut, modifier = Modifier.fillMaxWidth())
+                    PearlPrimaryButton(text = "Sign Out", onClick = onSignOut, modifier = Modifier.fillMaxWidth())
                 }
             }
         }

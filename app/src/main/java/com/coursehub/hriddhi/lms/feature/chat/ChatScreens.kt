@@ -19,9 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -152,7 +150,6 @@ fun DirectChatScreen(
     onBack: (() -> Unit)? = null,
     viewModel: ChatViewModel = hiltViewModel()
 ) {
-    // Protect private chat screenshots/attachments
     SecureScreenEffect(enabled = true)
 
     val session by viewModel.session.collectAsState()
@@ -186,7 +183,6 @@ fun DirectChatScreen(
             .imePadding()
             .padding(bottom = if (onBack == null) 88.dp else 12.dp)
     ) {
-        // Header
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -250,7 +246,7 @@ fun DirectChatScreen(
                                 )
                             )
                             .background(
-                                if (isMine) CourseHubPalette.AuroraAqua.copy(alpha = 0.24f)
+                                if (isMine) CourseHubPalette.AuroraIndigo.copy(alpha = 0.34f)
                                 else glass.elevatedSurface
                             )
                             .border(
@@ -277,33 +273,27 @@ fun DirectChatScreen(
                             Text(it, style = MaterialTheme.typography.bodyLarge, color = glass.textPrimary)
                         }
                         Spacer(Modifier.height(4.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = when (msg.deliveryState) {
-                                    "SENDING" -> "Sending..."
-                                    "FAILED" -> "Failed • Tap to retry"
-                                    else -> "Sent"
-                                },
-                                fontSize = 10.sp,
-                                color = when (msg.deliveryState) {
-                                    "FAILED" -> CourseHubPalette.AuroraCoral
-                                    "SENDING" -> CourseHubPalette.AuroraAmber
-                                    else -> glass.textSecondary
-                                },
-                                modifier = if (msg.deliveryState == "FAILED") {
-                                    Modifier.clickable { viewModel.retry(msg) }
-                                } else Modifier
-                            )
-                        }
+                        Text(
+                            text = when (msg.deliveryState) {
+                                "SENDING" -> "Sending..."
+                                "FAILED" -> "Failed • Tap to retry"
+                                else -> "Sent ✓"
+                            },
+                            fontSize = 10.sp,
+                            color = when (msg.deliveryState) {
+                                "FAILED" -> CourseHubPalette.AuroraCoral
+                                "SENDING" -> CourseHubPalette.AuroraAmber
+                                else -> glass.textSecondary
+                            },
+                            modifier = if (msg.deliveryState == "FAILED") {
+                                Modifier.clickable { viewModel.retry(msg) }
+                            } else Modifier
+                        )
                     }
                 }
             }
         }
 
-        // Composer
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -311,18 +301,20 @@ fun DirectChatScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            IconButton(
-                enabled = !uploading,
-                onClick = {
-                    imagePicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                }
-            ) {
-                if (uploading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Rounded.Image, contentDescription = "Attach image", tint = CourseHubPalette.AuroraAqua)
+            if (session?.settings?.featureToggles?.chatImageSharing != false) {
+                IconButton(
+                    enabled = !uploading,
+                    onClick = {
+                        imagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                ) {
+                    if (uploading) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Image, contentDescription = "Attach image", tint = CourseHubPalette.AuroraAqua)
+                    }
                 }
             }
             Box(modifier = Modifier.weight(1f)) {

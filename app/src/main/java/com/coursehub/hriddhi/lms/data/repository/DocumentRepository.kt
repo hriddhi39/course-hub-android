@@ -1,6 +1,7 @@
 package com.coursehub.hriddhi.lms.data.repository
 
 import android.content.Context
+import android.util.Xml
 import com.coursehub.hriddhi.lms.core.database.CachedDocumentEntity
 import com.coursehub.hriddhi.lms.core.database.DocumentDao
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
@@ -14,8 +15,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.xmlpull.v1.XmlPullParser
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -53,12 +57,9 @@ class DocumentRepository @Inject constructor(
             )
         }
         documentDao.upsertDocuments(entities)
+        Unit
     }
 
-    /**
-     * Fetches a backend-authorized short-lived signed URL (5 min) and streams the file into
-     * app-private storage. Respects allow_download for persistent offline caching vs temp viewing.
-     */
     suspend fun fetchDocumentForViewing(docId: String, saveForOffline: Boolean): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -112,5 +113,60 @@ class DocumentRepository @Inject constructor(
         val doc = documentDao.getDocument(docId)
         doc?.localFilePath?.let { runCatching { File(it).delete() } }
         documentDao.updateDownloadStatus(docId, null, 0)
+    }
+
+    /**
+     * Native in-app DOCX XML extractor (parses word/document.xml cleanly with zero external app export).
+     */
+    suspend fun extractDocxParagraphs(file: File): List<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val paragraphs = mutableListOf<String>()
+            ZipInputStream(FileInputStream(file)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (entry.name == "word/document.xml") {
+                        val parser = Xml.newPullParser()
+                        parser.setInput(zis, "UTF-8")
+                        var event = parser.eventType
+                        val currentPara = StringBuilder()
+                        while (event != XmlPullParser.END_DOCUMENT) {
+                            when (event) {
+                                XmlPullParser.START_TAG -> {
+                                    if (parser.name == "t" || parser.name.endsWith(":t")) {
+                                        val txt = parser.nextText()
+                                        currentPara.append(txt)
+                                    } else if (parser.name == "br" || parser.name.endsWith(":br")) {
+                                        currentPara.append("\n")
+                                    }
+                                }
+                                XmlPullParser.END_TAG -> {
+                                    if (parser.name == "p" || parser.name.endsWith(":p")) {
+                                        val line = currentPara.toString().trim()
+                                        if (line.isNotEmpty()) paragraphs.add(line)
+                                        currentPara.clear()
+                                    }
+                                }
+                            }
+                            event = parser.next()
+                        }
+                        break
+                    }
+                    entry = zis.nextEntry
+                }
+            }
+            paragraphs
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun getCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        val previewBytes = File(context.cacheDir, "protected_preview").walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        val offlineBytes = File(context.filesDir, "documents").walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        previewBytes + offlineBytes
+    }
+
+    suspend fun clearAllLocalCaches() = withContext(Dispatchers.IO) {
+        File(context.cacheDir, "protected_preview").deleteRecursively()
+        File(context.filesDir, "documents").deleteRecursively()
+        documentDao.clearDocuments()
     }
 }

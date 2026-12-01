@@ -42,7 +42,6 @@ interface CourseHubApi {
     @HTTP(method = "DELETE", path = "api/notifications/device-token", hasBody = true)
     suspend fun removeDeviceToken(@Body body: DeviceTokenRequest): OkResponse
 
-    // Admin & Super Admin endpoints (server-side role & permission enforced)
     @GET("api/admin/students")
     suspend fun getAdminStudents(): AdminStudentsResponse
 

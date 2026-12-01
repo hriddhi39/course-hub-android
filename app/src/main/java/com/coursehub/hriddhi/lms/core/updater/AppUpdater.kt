@@ -90,15 +90,9 @@ class AppUpdateManager @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val json: Json
 ) {
-    /**
-     * Checks either a configurable custom JSON manifest endpoint OR GitHub Releases API.
-     * For future Google Play Store builds (AppConfig.isPlayStoreBuild), defers to Play In-App Updates.
-     */
     suspend fun checkForUpdate(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            if (AppConfig.isPlayStoreBuild) {
-                return@runCatching null
-            }
+            if (AppConfig.isPlayStoreBuild) return@runCatching null
 
             val updateInfo = when {
                 AppConfig.updateManifestUrl.startsWith("https://") -> fetchFromCustomManifest(AppConfig.updateManifestUrl)
@@ -212,7 +206,6 @@ class AppUpdateManager @Inject constructor(
 
                 emit(UpdateDownloadState.Verifying)
 
-                // 1. Verify SHA-256 checksum if provided
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                 val expectedSha = update.sha256Checksum?.trim()?.lowercase()
                 if (!expectedSha.isNullOrBlank() && actualSha != expectedSha) {
@@ -221,10 +214,9 @@ class AppUpdateManager @Inject constructor(
                     return@flow
                 }
 
-                // 2. Verify APK package ID & signing certificate match the currently installed app
                 if (!verifyApkMatchesInstalledSigner(targetApk)) {
                     targetApk.delete()
-                    emit(UpdateDownloadState.Error("Security verification failed: APK signing certificate does not match this Course Hub installation."))
+                    emit(UpdateDownloadState.Error("Security verification failed: APK signing certificate does not match."))
                     return@flow
                 }
 

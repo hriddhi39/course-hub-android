@@ -23,6 +23,7 @@ class StudentRepository @Inject constructor(
     private val supabase: SupabaseClient,
     private val api: CourseHubApi,
     private val courseDao: CourseDao,
+    private val bookmarkDao: BookmarkDao,
     private val notificationDao: NotificationDao,
     private val pendingActionDao: PendingActionDao,
     private val connectivity: ConnectivityMonitor,
@@ -31,6 +32,8 @@ class StudentRepository @Inject constructor(
     fun observeAllCourses(): Flow<List<CachedCourseEntity>> = courseDao.observeAllCourses()
     fun observeEnrolledCourses(): Flow<List<CachedCourseEntity>> = courseDao.observeEnrolledCourses()
     fun observeCourseLessons(courseId: String): Flow<List<CachedLessonEntity>> = courseDao.observeCourseLessons(courseId)
+    fun observeBookmarks(): Flow<List<CachedBookmarkEntity>> = bookmarkDao.observeBookmarks()
+    fun isLessonBookmarked(lessonId: String): Flow<Boolean> = bookmarkDao.isBookmarked(lessonId)
     fun observeNotifications(): Flow<List<CachedNotificationEntity>> = notificationDao.observeNotifications()
     fun observeUnreadNotificationCount(): Flow<Int> = notificationDao.observeUnreadCount()
     fun observeAnnouncements(): Flow<List<CachedAnnouncementEntity>> = notificationDao.observeAnnouncements()
@@ -42,25 +45,26 @@ class StudentRepository @Inject constructor(
                 order("created_at", Order.DESCENDING)
             }.decodeList<CourseDto>()
 
-        val enrollments = supabase.postgrest["enrollments"]
-            .select {
-                filter { eq("user_id", userId) }
-            }.decodeList<EnrollmentDto>()
+        val enrollments = runCatching {
+            supabase.postgrest["enrollments"]
+                .select { filter { eq("user_id", userId) } }
+                .decodeList<EnrollmentDto>()
+        }.getOrDefault(emptyList())
 
-        val progressList = supabase.postgrest["course_progress"]
-            .select {
-                filter { eq("user_id", userId) }
-            }.decodeList<CourseProgressDto>()
+        val progressList = runCatching {
+            supabase.postgrest["course_progress"]
+                .select { filter { eq("user_id", userId) } }
+                .decodeList<CourseProgressDto>()
+        }.getOrDefault(emptyList())
 
-        val activeCourseIds = enrollments
-            .filter { it.status == "active" }
-            .map { it.courseId }
-            .toSet()
-
+        val enrollmentMap = enrollments.associateBy { it.courseId }
         val progressMap = progressList.associateBy { it.courseId }
         val now = System.currentTimeMillis()
 
         val entities = courses.map { c ->
+            val enroll = enrollmentMap[c.id]
+            val status = enroll?.status ?: "none"
+            val prog = progressMap[c.id]
             CachedCourseEntity(
                 id = c.id,
                 slug = c.slug,
@@ -73,17 +77,21 @@ class StudentRepository @Inject constructor(
                 currency = c.currency,
                 instructorName = c.instructorName,
                 level = c.level,
+                language = c.language,
                 durationLabel = c.durationLabel,
                 publicationStatus = c.publicationStatus,
                 isFeatured = c.isFeatured,
-                isEnrolled = c.id in activeCourseIds,
-                progressPercent = progressMap[c.id]?.progressPercent ?: 0.0,
+                isEnrolled = status == "active",
+                enrollmentStatus = status,
+                progressPercent = prog?.progressPercent ?: 0.0,
+                completedLessons = prog?.completedLessons ?: 0,
+                totalLessons = prog?.totalLessons ?: 0,
+                lastLessonId = prog?.lastLessonId,
                 updatedAtMs = now
             )
         }
         courseDao.upsertCourses(entities)
 
-        // Refresh announcements & notifications
         val announcements = runCatching {
             supabase.postgrest["announcements"]
                 .select { order("created_at", Order.DESCENDING) }
@@ -125,6 +133,7 @@ class StudentRepository @Inject constructor(
                 )
             }
         )
+        Unit
     }
 
     suspend fun refreshCourseCurriculum(userId: String, courseId: String): Result<Unit> = runCatching {
@@ -172,6 +181,43 @@ class StudentRepository @Inject constructor(
                 )
             }
         )
+        Unit
+    }
+
+    suspend fun toggleBookmark(
+        userId: String,
+        courseId: String,
+        courseTitle: String,
+        lessonId: String,
+        lessonTitle: String,
+        currentlyBookmarked: Boolean
+    ) {
+        if (currentlyBookmarked) {
+            bookmarkDao.removeBookmark(lessonId)
+            runCatching {
+                supabase.postgrest["lesson_bookmarks"].delete {
+                    filter {
+                        eq("user_id", userId)
+                        eq("lesson_id", lessonId)
+                    }
+                }
+            }
+        } else {
+            bookmarkDao.upsertBookmark(
+                CachedBookmarkEntity(
+                    lessonId = lessonId,
+                    courseId = courseId,
+                    courseTitle = courseTitle,
+                    lessonTitle = lessonTitle,
+                    createdAtMs = System.currentTimeMillis()
+                )
+            )
+            runCatching {
+                supabase.postgrest["lesson_bookmarks"].insert(
+                    mapOf("user_id" to userId, "course_id" to courseId, "lesson_id" to lessonId)
+                )
+            }
+        }
     }
 
     suspend fun syncLessonProgress(
@@ -186,7 +232,6 @@ class StudentRepository @Inject constructor(
             val result = runCatching { api.syncLessonProgress(req) }
             if (result.isSuccess) return
         }
-        // Offline-first queue with automatic WorkManager sync
         pendingActionDao.enqueue(
             PendingActionEntity(
                 id = "progress_${courseId}_$lessonId",

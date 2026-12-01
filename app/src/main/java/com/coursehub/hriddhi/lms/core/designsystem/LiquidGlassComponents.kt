@@ -16,48 +16,36 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -66,6 +54,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -76,8 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * GPU-friendly Ambient Multi-Color Liquid Aura Canvas inspired by Course Hub Web globals.css.
- * Automatically stops motion when Reduced Motion accessibility setting is enabled.
+ * GPU-friendly Ambient Liquid Indigo-Aurora Background matching the Course Hub Web identity.
  */
 @Composable
 fun LiquidAmbientBackground(
@@ -91,7 +79,7 @@ fun LiquidAmbientBackground(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 15000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "auraDrift"
@@ -107,34 +95,32 @@ fun LiquidAmbientBackground(
             val w = size.width
             val h = size.height
 
-            // Top-left Aurora Lime -> Aqua orb
             val topCenter = Offset(
-                x = w * (0.12f + 0.10f * t),
-                y = h * (0.08f + 0.06f * (1f - t))
+                x = w * (0.16f + 0.12f * t),
+                y = h * (0.10f + 0.08f * (1f - t))
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(glass.aura1, glass.aura2, Color.Transparent),
                     center = topCenter,
-                    radius = w * 0.82f
+                    radius = w * 0.92f
                 ),
                 center = topCenter,
-                radius = w * 0.82f
+                radius = w * 0.92f
             )
 
-            // Bottom-right Orchid Violet -> Warm Amber orb
             val bottomCenter = Offset(
-                x = w * (0.88f - 0.12f * t),
-                y = h * (0.88f - 0.08f * t)
+                x = w * (0.85f - 0.14f * t),
+                y = h * (0.82f - 0.10f * t)
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(glass.aura3, glass.aura4, Color.Transparent),
                     center = bottomCenter,
-                    radius = w * 0.88f
+                    radius = w * 0.92f
                 ),
                 center = bottomCenter,
-                radius = w * 0.88f
+                radius = w * 0.92f
             )
         }
         content()
@@ -142,8 +128,8 @@ fun LiquidAmbientBackground(
 }
 
 /**
- * Signature Liquid Water-Glass Card with layered translucency, crisp top specular highlight,
- * and smooth spring press feedback.
+ * Bespoke Liquid Glass Card with subtle touch-follow radial RGB/specular sheen,
+ * crisp 1dp top-to-bottom specular border, and smooth spring press feedback.
  */
 @Composable
 fun LiquidGlassCard(
@@ -159,8 +145,10 @@ fun LiquidGlassCard(
     val shape: Shape = RoundedCornerShape(cornerRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    var touchSpot by remember { mutableStateOf<Offset?>(null) }
+
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null && !reducedMotion) 0.975f else 1f,
+        targetValue = if (isPressed && onClick != null && !reducedMotion) 0.98f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "glassCardScale"
     )
@@ -179,7 +167,7 @@ fun LiquidGlassCard(
             colors = listOf(
                 glass.specularHighlight,
                 glass.glassBorder,
-                glass.glassBorder.copy(alpha = glass.glassBorder.alpha * 0.5f)
+                glass.glassBorder.copy(alpha = glass.glassBorder.alpha * 0.45f)
             )
         )
     }
@@ -189,7 +177,35 @@ fun LiquidGlassCard(
             .scale(scale)
             .clip(shape)
             .background(cardBrush, shape)
+            .drawWithContent {
+                drawContent()
+                val spot = touchSpot
+                if (spot != null && !reducedMotion) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                CourseHubPalette.AuroraAqua.copy(alpha = 0.22f),
+                                CourseHubPalette.AuroraViolet.copy(alpha = 0.12f),
+                                Color.Transparent
+                            ),
+                            center = spot,
+                            radius = size.maxDimension * 0.55f
+                        ),
+                        center = spot,
+                        radius = size.maxDimension * 0.55f
+                    )
+                }
+            }
             .border(1.dp, borderBrush, shape)
+            .pointerInput(reducedMotion) {
+                if (reducedMotion) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    touchSpot = down.position
+                    waitForUpOrCancellation()
+                    touchSpot = null
+                }
+            }
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -207,7 +223,7 @@ fun LiquidGlassCard(
 }
 
 /**
- * Signature Google-style 4-color Prismatic Spinning Avatar Ring.
+ * Refined 4-color Prismatic Spinning Avatar Ring matching the website header.
  */
 @Composable
 fun PrismaticAvatarRing(
@@ -222,7 +238,7 @@ fun PrismaticAvatarRing(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5500, easing = LinearEasing)
+            animation = tween(durationMillis = 6000, easing = LinearEasing)
         ),
         label = "prismAngle"
     )
@@ -253,7 +269,9 @@ fun PrismaticAvatarRing(
             .background(glass.baseBg)
     ) {
         Text(
-            text = initials.take(2).uppercase(),
+            text = initials.trim().split(" ").filter { it.isNotBlank() }
+                .take(2).joinToString("") { it.first().uppercase() }
+                .ifBlank { "CH" },
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.Bold,
                 color = glass.textPrimary
@@ -263,7 +281,89 @@ fun PrismaticAvatarRing(
 }
 
 /**
- * Prismatic Aura Pill Primary CTA Button with haptic feedback and press spring.
+ * Signature Luminous Pearl-White Primary CTA matching the Course Hub Web Login & Dashboard buttons.
+ */
+@Composable
+fun PearlPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    loading: Boolean = false,
+    icon: ImageVector? = null
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled && !reducedMotion) 0.97f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "pearlScale"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .scale(scale)
+            .height(52.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFFFFFFFF),
+                        Color(0xFFEAF2FF),
+                        Color(0xFFF6F1FF)
+                    )
+                ),
+                alpha = if (enabled) 1f else 0.45f
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+            .clickable(
+                enabled = enabled && !loading,
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            }
+            .padding(horizontal = 24.dp)
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                color = CourseHubPalette.PearlInk,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(22.dp)
+            )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = CourseHubPalette.PearlInk,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = text,
+                    color = CourseHubPalette.PearlInk,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Refined Aurora Pill Button for secondary/accent actions (like + Grant Manual Enrollment).
  */
 @Composable
 fun PrismaticPillButton(
@@ -288,8 +388,8 @@ fun PrismaticPillButton(
         Brush.horizontalGradient(
             listOf(
                 CourseHubPalette.AuroraAqua,
-                CourseHubPalette.AuroraViolet,
-                CourseHubPalette.AuroraAmber
+                CourseHubPalette.AuroraIndigo,
+                CourseHubPalette.AuroraViolet
             )
         )
     }
@@ -298,12 +398,13 @@ fun PrismaticPillButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .scale(scale)
-            .height(52.dp)
+            .height(50.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(
                 brush = gradient,
                 alpha = if (enabled) 1f else 0.45f
             )
+            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(999.dp))
             .clickable(
                 enabled = enabled && !loading,
                 interactionSource = interactionSource,
@@ -312,7 +413,7 @@ fun PrismaticPillButton(
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()
             }
-            .padding(horizontal = 24.dp)
+            .padding(horizontal = 22.dp)
     ) {
         if (loading) {
             CircularProgressIndicator(
@@ -338,7 +439,7 @@ fun PrismaticPillButton(
                     text = text,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -348,8 +449,7 @@ fun PrismaticPillButton(
 }
 
 /**
- * High-contrast Liquid Glass TextField with built-in password visibility toggle.
- * Guarantees legible contrast on both Dark Glass and Light Glass themes.
+ * High-contrast Liquid Glass TextField with IME KeyboardOptions & Actions support.
  */
 @Composable
 fun GlassTextField(
@@ -361,7 +461,9 @@ fun GlassTextField(
     isPassword: Boolean = false,
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else 4,
-    leadingIcon: ImageVector? = null
+    leadingIcon: ImageVector? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
     val glass = LocalGlassColors.current
     var passwordVisible by remember { mutableStateOf(false) }
@@ -375,6 +477,8 @@ fun GlassTextField(
         } else null,
         singleLine = singleLine,
         maxLines = maxLines,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
         leadingIcon = leadingIcon?.let {
             { Icon(it, contentDescription = null, tint = CourseHubPalette.AuroraAqua) }
         },
@@ -408,6 +512,71 @@ fun GlassTextField(
     )
 }
 
+/**
+ * Clean Glass Dropdown Selector (eliminates manual UUID typing in Admin forms).
+ */
+@Composable
+fun <T> GlassDropdownSelector(
+    label: String,
+    items: List<T>,
+    selectedItem: T?,
+    itemLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val glass = LocalGlassColors.current
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(glass.elevatedSurface.copy(alpha = 0.8f))
+                .border(1.dp, glass.glassBorder, RoundedCornerShape(18.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, fontSize = 11.sp, color = glass.textSecondary)
+                Text(
+                    text = selectedItem?.let(itemLabel) ?: "Select...",
+                    color = glass.textPrimary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = CourseHubPalette.AuroraAqua)
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(glass.baseBg)
+        ) {
+            if (items.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("No items available", color = glass.textSecondary) },
+                    onClick = { expanded = false }
+                )
+            } else {
+                items.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(itemLabel(item), color = glass.textPrimary) },
+                        onClick = {
+                            onSelect(item)
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun GlassBadge(
     text: String,
@@ -417,8 +586,8 @@ fun GlassBadge(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(color.copy(alpha = 0.18f))
-            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .background(color.copy(alpha = 0.16f))
+            .border(1.dp, color.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
@@ -470,6 +639,48 @@ fun GlassShimmerSkeleton(
 }
 
 @Composable
+fun DynamicGlassToast(
+    message: String?,
+    isError: Boolean = false,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = !message.isNullOrBlank(),
+        enter = slideInVertically { -it } + fadeIn(),
+        exit = slideOutVertically { -it } + fadeOut(),
+        modifier = modifier
+    ) {
+        val accent = if (isError) CourseHubPalette.AuroraCoral else CourseHubPalette.AuroraLime
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(LocalGlassColors.current.baseBg.copy(alpha = 0.94f))
+                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                .clickable { onDismiss() }
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = if (isError) Icons.Rounded.NotificationsActive else Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = message.orEmpty(),
+                color = LocalGlassColors.current.textPrimary,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 fun OfflineStatusBanner(isOffline: Boolean, pendingSyncCount: Int) {
     AnimatedVisibility(
         visible = isOffline || pendingSyncCount > 0,
@@ -504,7 +715,7 @@ fun OfflineStatusBanner(isOffline: Boolean, pendingSyncCount: Int) {
             Text(
                 text = when {
                     isOffline && pendingSyncCount > 0 -> "Offline mode • Showing cached data ($pendingSyncCount pending sync)"
-                    isOffline -> "Offline mode • Showing cached courses & downloaded documents"
+                    isOffline -> "Offline mode • Showing cached courses & documents"
                     else -> "Syncing $pendingSyncCount offline updates..."
                 },
                 style = MaterialTheme.typography.labelMedium,
@@ -521,9 +732,6 @@ data class GlassNavItem(
     val badgeCount: Int = 0
 )
 
-/**
- * Floating Liquid Glass Pill Bottom Navigation with smooth color & sliding pill feedback.
- */
 @Composable
 fun GlassFloatingNavBar(
     items: List<GlassNavItem>,
@@ -548,13 +756,13 @@ fun GlassFloatingNavBar(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(30.dp))
                 .background(glass.elevatedSurface)
-                .border(1.dp, glass.glassBorder, RoundedCornerShape(30.dp))
-                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .border(1.dp, glass.specularHighlight.copy(alpha = 0.45f), RoundedCornerShape(30.dp))
+                .padding(horizontal = 6.dp, vertical = 7.dp)
         ) {
             items.forEach { item ->
                 val selected = currentRoute == item.route
                 val pillBg by animateColorAsState(
-                    targetValue = if (selected) CourseHubPalette.AuroraAqua.copy(alpha = 0.22f) else Color.Transparent,
+                    targetValue = if (selected) CourseHubPalette.AuroraIndigo.copy(alpha = 0.36f) else Color.Transparent,
                     label = "navPillBg"
                 )
                 val iconTint by animateColorAsState(
@@ -568,6 +776,13 @@ fun GlassFloatingNavBar(
                         .weight(1f)
                         .clip(RoundedCornerShape(22.dp))
                         .background(pillBg)
+                        .then(
+                            if (selected) Modifier.border(
+                                1.dp,
+                                CourseHubPalette.AuroraAqua.copy(alpha = 0.45f),
+                                RoundedCornerShape(22.dp)
+                            ) else Modifier
+                        )
                         .clickable {
                             if (!selected) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -582,21 +797,21 @@ fun GlassFloatingNavBar(
                                 imageVector = item.icon,
                                 contentDescription = item.label,
                                 tint = iconTint,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                             if (item.badgeCount > 0) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .size(16.dp)
+                                        .size(15.dp)
                                         .clip(CircleShape)
                                         .background(CourseHubPalette.AuroraCoral)
                                 ) {
                                     Text(
                                         text = if (item.badgeCount > 9) "9+" else "${item.badgeCount}",
                                         color = Color.White,
-                                        fontSize = 9.sp,
+                                        fontSize = 8.5.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }

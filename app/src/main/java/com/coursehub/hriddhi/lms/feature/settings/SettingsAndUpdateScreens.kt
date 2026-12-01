@@ -1,5 +1,7 @@
 package com.coursehub.hriddhi.lms.feature.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +23,7 @@ import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
 import com.coursehub.hriddhi.lms.core.updater.*
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
+import com.coursehub.hriddhi.lms.data.repository.DocumentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -29,6 +32,7 @@ import javax.inject.Inject
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
+    private val documentRepository: DocumentRepository,
     private val preferences: UserPreferences,
     val updateManager: AppUpdateManager
 ) : ViewModel() {
@@ -45,6 +49,29 @@ class SettingsViewModel @Inject constructor(
 
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status.asStateFlow()
+
+    private val _cacheSizeMb = MutableStateFlow("0.0 MB")
+    val cacheSizeMb: StateFlow<String> = _cacheSizeMb.asStateFlow()
+
+    init {
+        refreshCacheSize()
+    }
+
+    fun refreshCacheSize() {
+        viewModelScope.launch {
+            val bytes = documentRepository.getCacheSizeBytes()
+            val mb = bytes / (1024.0 * 1024.0)
+            _cacheSizeMb.value = String.format("%.2f MB", mb)
+        }
+    }
+
+    fun clearCache() {
+        viewModelScope.launch {
+            documentRepository.clearAllLocalCaches()
+            refreshCacheSize()
+            _status.value = "Offline cache cleared."
+        }
+    }
 
     fun setDarkTheme(enabled: Boolean) = viewModelScope.launch { preferences.setDarkTheme(enabled) }
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { preferences.setReducedMotion(enabled) }
@@ -96,11 +123,13 @@ class SettingsViewModel @Inject constructor(
 fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val session by viewModel.session.collectAsState()
     val prefs by viewModel.prefs.collectAsState()
     val update by viewModel.availableUpdate.collectAsState()
     val downloadState by viewModel.downloadState.collectAsState()
     val status by viewModel.status.collectAsState()
+    val cacheSize by viewModel.cacheSizeMb.collectAsState()
     val glass = LocalGlassColors.current
     val profile = session?.profile
 
@@ -111,7 +140,7 @@ fun SettingsScreen(
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize().imePadding()
     ) {
         item {
             Text("Profile & Settings", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
@@ -119,7 +148,6 @@ fun SettingsScreen(
 
         status?.let { item { GlassBadge(it, CourseHubPalette.AuroraAqua) } }
 
-        // Profile Card
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -138,7 +166,7 @@ fun SettingsScreen(
                     GlassTextField(fullName, { fullName = it }, "Full Name")
                     GlassTextField(phone, { phone = it }, "Phone Number")
                     GlassTextField(bio, { bio = it }, "Bio", singleLine = false)
-                    PrismaticPillButton(
+                    PearlPrimaryButton(
                         text = "Save Profile",
                         onClick = { viewModel.saveProfile(fullName, phone, bio) },
                         modifier = Modifier.fillMaxWidth()
@@ -147,7 +175,6 @@ fun SettingsScreen(
             }
         }
 
-        // Visual & Accessibility Preferences
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -160,7 +187,46 @@ fun SettingsScreen(
             }
         }
 
-        // Built-in App Update System
+        item {
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Support & Enrollment Desk", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                    val email = session?.settings?.contactEmail ?: "accccssss09@gmail.com"
+                    Text("Official Support: $email", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email")))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Email, contentDescription = null, tint = CourseHubPalette.AuroraAqua)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Email Support Desk", color = CourseHubPalette.AuroraAqua)
+                    }
+                }
+            }
+        }
+
+        item {
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Text("Offline Document Cache", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                        Text("Using $cacheSize in private storage", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                    }
+                    TextButton(onClick = { viewModel.clearCache() }) {
+                        Text("Clear Cache", color = CourseHubPalette.AuroraAmber)
+                    }
+                }
+            }
+        }
+
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -189,7 +255,6 @@ fun SettingsScreen(
             }
         }
 
-        // Logout
         item {
             OutlinedButton(
                 onClick = { viewModel.signOut() },
@@ -245,9 +310,7 @@ fun AppUpdateDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                update.mandatoryReason?.let {
-                    Text(it, color = CourseHubPalette.AuroraAmber)
-                }
+                update.mandatoryReason?.let { Text(it, color = CourseHubPalette.AuroraAmber) }
                 Text(update.releaseNotes, style = MaterialTheme.typography.bodyMedium)
 
                 when (downloadState) {
@@ -281,9 +344,7 @@ fun AppUpdateDialog(
                         } else {
                             context.startActivity(updateManager.createInstallApkIntent(st.apkFile))
                         }
-                    }) {
-                        Text("Install Update")
-                    }
+                    }) { Text("Install Update") }
                 }
                 is UpdateDownloadState.Downloading, UpdateDownloadState.Verifying -> {
                     Button(onClick = {}, enabled = false) { Text("Working...") }

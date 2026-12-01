@@ -16,11 +16,16 @@ data class CachedCourseEntity(
     val currency: String,
     val instructorName: String,
     val level: String,
+    val language: String,
     val durationLabel: String,
     val publicationStatus: String,
     val isFeatured: Boolean,
     val isEnrolled: Boolean,
+    val enrollmentStatus: String, // none, pending, active, revoked
     val progressPercent: Double,
+    val completedLessons: Int,
+    val totalLessons: Int,
+    val lastLessonId: String?,
     val updatedAtMs: Long
 )
 
@@ -40,6 +45,15 @@ data class CachedLessonEntity(
     val isLocked: Boolean,
     val isCompleted: Boolean,
     val lastPositionSeconds: Int
+)
+
+@Entity(tableName = "cached_bookmarks")
+data class CachedBookmarkEntity(
+    @PrimaryKey val lessonId: String,
+    val courseId: String,
+    val courseTitle: String,
+    val lessonTitle: String,
+    val createdAtMs: Long
 )
 
 @Entity(tableName = "cached_documents")

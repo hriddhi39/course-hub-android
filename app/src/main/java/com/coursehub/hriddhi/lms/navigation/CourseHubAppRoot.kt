@@ -33,9 +33,11 @@ import com.coursehub.hriddhi.lms.feature.settings.SettingsScreen
 import com.coursehub.hriddhi.lms.feature.settings.SettingsViewModel
 import com.coursehub.hriddhi.lms.feature.student.CourseDetailAndClassroomScreen
 import com.coursehub.hriddhi.lms.feature.student.MarketplaceScreen
+import com.coursehub.hriddhi.lms.feature.student.MyCoursesScreen
 import com.coursehub.hriddhi.lms.feature.student.StudentDashboardScreen
 import com.coursehub.hriddhi.lms.feature.superadmin.SuperAdminScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -51,6 +53,7 @@ class AppRootViewModel @Inject constructor(
 
     val isInitializing = authRepository.isInitializing
     val session = authRepository.sessionState
+    val toastEvents = authRepository.toastEvents
     val prefs = preferences.state.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferencesState())
     val isOnline = connectivityMonitor.isOnline
     val pendingSyncCount = studentRepository.observePendingSyncCount()
@@ -67,9 +70,8 @@ class AppRootViewModel @Inject constructor(
 }
 
 object Routes {
-    const val LOGIN = "login"
-    const val REGISTER = "register"
     const val DASHBOARD = "dashboard"
+    const val MY_COURSES = "my_courses"
     const val MARKETPLACE = "marketplace"
     const val DOCUMENTS = "documents"
     const val CHAT = "chat"
@@ -99,8 +101,18 @@ fun CourseHubAppRoot(
     val pendingUpdate by settingsViewModel.availableUpdate.collectAsState()
     val updateDownloadState by settingsViewModel.downloadState.collectAsState()
 
+    var activeToast by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
     LaunchedEffect(Unit) {
         settingsViewModel.checkForUpdates(silentIfUpToDate = true)
+    }
+
+    LaunchedEffect(Unit) {
+        rootViewModel.toastEvents.collect { toast ->
+            activeToast = toast
+            delay(3200)
+            activeToast = null
+        }
     }
 
     CourseHubTheme(
@@ -108,7 +120,7 @@ fun CourseHubAppRoot(
         userReducedMotion = prefs.reducedMotion
     ) {
         when {
-            initializing -> {
+            initializing && session == null -> {
                 LiquidAmbientBackground {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = CourseHubPalette.AuroraAqua)
@@ -144,7 +156,6 @@ fun CourseHubAppRoot(
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route
 
-                // Handle FCM notification tap -> jump directly to target student conversation
                 LaunchedEffect(deepLinkConversationId) {
                     if (!deepLinkConversationId.isNullOrBlank()) {
                         val safeName = Uri.encode(deepLinkPeerName ?: "Student")
@@ -177,7 +188,7 @@ fun CourseHubAppRoot(
                             NavHost(
                                 navController = navController,
                                 startDestination = Routes.DASHBOARD,
-                                enterTransition = { fadeIn() + slideInHorizontally { it / 16 } },
+                                enterTransition = { fadeIn() + slideInHorizontally { it / 18 } },
                                 exitTransition = { fadeOut() },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -185,9 +196,17 @@ fun CourseHubAppRoot(
                                     StudentDashboardScreen(
                                         onOpenCourse = { id -> navController.navigate("course/$id") },
                                         onOpenMarketplace = { navController.navigate(Routes.MARKETPLACE) },
+                                        onOpenMyCourses = { navController.navigate(Routes.MY_COURSES) },
                                         onOpenDocuments = { navController.navigate(Routes.DOCUMENTS) },
+                                        onOpenChat = { navController.navigate(Routes.CHAT) },
                                         onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                                         onOpenAdmin = { navController.navigate(Routes.ADMIN) }
+                                    )
+                                }
+                                composable(Routes.MY_COURSES) {
+                                    MyCoursesScreen(
+                                        onOpenCourse = { id -> navController.navigate("course/$id") },
+                                        onBack = { navController.popBackStack() }
                                     )
                                 }
                                 composable(Routes.MARKETPLACE) {
@@ -277,10 +296,16 @@ fun CourseHubAppRoot(
                                 modifier = Modifier.align(Alignment.BottomCenter)
                             )
                         }
+
+                        DynamicGlassToast(
+                            message = activeToast?.first,
+                            isError = activeToast?.second == true,
+                            onDismiss = { activeToast = null },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
                     }
                 }
 
-                // Automatic in-app update dialog (supports mandatory updates!)
                 pendingUpdate?.let { info ->
                     AppUpdateDialog(
                         update = info,

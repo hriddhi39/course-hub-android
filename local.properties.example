@@ -1,19 +1,5 @@
-# Copy this file to local.properties (NEVER commit local.properties to GitHub)
-# Android Studio sets sdk.dir automatically when opening the project.
-# sdk.dir=/path/to/Android/Sdk
-
-# Public Supabase client credentials (protected by PostgreSQL RLS)
-SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_PUBLIC_KEY
-
-# Existing Course Hub Website / API Base URL
 API_BASE_URL=https://course-hub-one-opal.vercel.app
-
-# Built-in App Update Source (GitHub Releases)
 UPDATE_REPO_OWNER=YOUR_GITHUB_USERNAME
 UPDATE_REPO_NAME=course-hub-android
-# Optional custom JSON update manifest URL (leave empty to use GitHub Releases API)
-UPDATE_MANIFEST_URL=
-
-# Optional: Set true for Google Play Store flavor builds
-IS_PLAY_STORE_BUILD=false

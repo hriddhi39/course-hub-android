@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class SuperAdminUiState(
+    val students: List<AdminStudentDto> = emptyList(),
     val auditLogs: List<AdminAuditLogDto> = emptyList(),
     val securityEvents: List<SecurityEventDto> = emptyList(),
     val message: String? = null,
@@ -41,25 +42,30 @@ class SuperAdminViewModel @Inject constructor(
     val uiState: StateFlow<SuperAdminUiState> = _uiState.asStateFlow()
 
     init {
-        loadLogs()
+        loadAll()
     }
 
-    fun loadLogs() {
+    fun loadAll() {
         viewModelScope.launch {
+            val users = adminRepository.getStudents().getOrDefault(emptyList())
             adminRepository.getAuditLogs()
                 .onSuccess { res ->
-                    _uiState.update { it.copy(auditLogs = res.logs, securityEvents = res.securityEvents) }
+                    _uiState.update { it.copy(students = users, auditLogs = res.logs, securityEvents = res.securityEvents) }
                 }
-                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                .onFailure { e -> _uiState.update { it.copy(students = users, error = e.message) } }
         }
     }
 
     fun updateRole(userId: String, role: String, mode: String) {
+        if (userId.isBlank()) {
+            _uiState.update { it.copy(error = "Select a user first.") }
+            return
+        }
         viewModelScope.launch {
             adminRepository.updateUserRole(userId.trim(), role, mode)
                 .onSuccess {
                     _uiState.update { it.copy(message = "Role '$role' ${if (mode == "add") "assigned" else "revoked"}.") }
-                    loadLogs()
+                    loadAll()
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
         }
@@ -69,7 +75,7 @@ class SuperAdminViewModel @Inject constructor(
         viewModelScope.launch {
             adminRepository.updatePlatformSettings(updated)
                 .onSuccess {
-                    _uiState.update { it.copy(message = "Platform settings saved in real time.") }
+                    _uiState.update { it.copy(message = "Platform settings & toggles saved live.") }
                     session.value?.userId?.let { authRepository.refreshSessionProfile(it) }
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
@@ -98,19 +104,29 @@ fun SuperAdminScreen(
     }
 
     val currentSettings = session?.settings ?: PlatformSettingsDto()
+    var brandName by remember(currentSettings) { mutableStateOf(currentSettings.brandName) }
     var maintenanceMode by remember(currentSettings) { mutableStateOf(currentSettings.maintenanceMode) }
     var registrationEnabled by remember(currentSettings) { mutableStateOf(currentSettings.registrationEnabled) }
     var contactEmail by remember(currentSettings) { mutableStateOf(currentSettings.contactEmail) }
     var whatsapp by remember(currentSettings) { mutableStateOf(currentSettings.whatsappNumber.orEmpty()) }
+    var enrollInstructions by remember(currentSettings) { mutableStateOf(currentSettings.enrollInstructions) }
     var banner by remember(currentSettings) { mutableStateOf(currentSettings.announcementBanner.orEmpty()) }
 
-    var roleUserId by remember { mutableStateOf("") }
-    var roleName by remember { mutableStateOf("admin") }
+    var toggleChat by remember(currentSettings) { mutableStateOf(currentSettings.featureToggles.directChat) }
+    var toggleChatImg by remember(currentSettings) { mutableStateOf(currentSettings.featureToggles.chatImageSharing) }
+    var toggleNotes by remember(currentSettings) { mutableStateOf(currentSettings.featureToggles.studentNotes) }
+    var toggleBookmarks by remember(currentSettings) { mutableStateOf(currentSettings.featureToggles.lessonBookmarks) }
+    var toggleCerts by remember(currentSettings) { mutableStateOf(currentSettings.featureToggles.certificates) }
+    var toggleWatermark by remember(currentSettings) { mutableStateOf(currentSettings.featureToggles.dynamicWatermark) }
+
+    var selectedUser by remember(state.students) { mutableStateOf(state.students.firstOrNull()) }
+    var selectedRole by remember { mutableStateOf("admin") }
+    val rolesList = listOf("admin", "course_manager", "moderator", "support_staff", "super_admin")
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize().statusBarsPadding()
+        modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -124,32 +140,43 @@ fun SuperAdminScreen(
         state.message?.let { item { GlassBadge(it, CourseHubPalette.AuroraLime) } }
         state.error?.let { item { GlassBadge(it, CourseHubPalette.AuroraCoral) } }
 
-        // Platform Settings Remote Control
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Live Platform Settings", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Maintenance Mode", color = glass.textPrimary)
-                        Switch(checked = maintenanceMode, onCheckedChange = { maintenanceMode = it })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Allow Student Registration", color = glass.textPrimary)
-                        Switch(checked = registrationEnabled, onCheckedChange = { registrationEnabled = it })
-                    }
+                    Text("Live Platform Settings & Feature Toggles", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                    GlassTextField(brandName, { brandName = it }, "Brand Name")
+                    ToggleRow("Maintenance Mode", maintenanceMode) { maintenanceMode = it }
+                    ToggleRow("Allow Student Registration", registrationEnabled) { registrationEnabled = it }
+                    ToggleRow("Direct Chat Enabled", toggleChat) { toggleChat = it }
+                    ToggleRow("Chat Image Sharing", toggleChatImg) { toggleChatImg = it }
+                    ToggleRow("Student Timestamped Notes", toggleNotes) { toggleNotes = it }
+                    ToggleRow("Lesson Bookmarks", toggleBookmarks) { toggleBookmarks = it }
+                    ToggleRow("Completion Certificates", toggleCerts) { toggleCerts = it }
+                    ToggleRow("Dynamic Watermark", toggleWatermark) { toggleWatermark = it }
                     GlassTextField(contactEmail, { contactEmail = it }, "Contact Email")
                     GlassTextField(whatsapp, { whatsapp = it }, "WhatsApp Number (optional)")
+                    GlassTextField(enrollInstructions, { enrollInstructions = it }, "Manual Enrollment Instructions", singleLine = false)
                     GlassTextField(banner, { banner = it }, "Global Announcement Banner")
-                    PrismaticPillButton(
+                    PearlPrimaryButton(
                         text = "Save Live Settings",
                         onClick = {
                             viewModel.saveSettings(
                                 currentSettings.copy(
+                                    brandName = brandName.ifBlank { "Course Hub" },
                                     maintenanceMode = maintenanceMode,
                                     registrationEnabled = registrationEnabled,
                                     contactEmail = contactEmail,
                                     whatsappNumber = whatsapp.ifBlank { null },
-                                    announcementBanner = banner.ifBlank { null }
+                                    enrollInstructions = enrollInstructions,
+                                    announcementBanner = banner.ifBlank { null },
+                                    featureToggles = currentSettings.featureToggles.copy(
+                                        directChat = toggleChat,
+                                        chatImageSharing = toggleChatImg,
+                                        studentNotes = toggleNotes,
+                                        lessonBookmarks = toggleBookmarks,
+                                        certificates = toggleCerts,
+                                        dynamicWatermark = toggleWatermark
+                                    )
                                 )
                             )
                         },
@@ -159,21 +186,32 @@ fun SuperAdminScreen(
             }
         }
 
-        // Role Assignment
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Role & Permission Management", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
-                    GlassTextField(roleUserId, { roleUserId = it }, "Target User UUID")
-                    GlassTextField(roleName, { roleName = it }, "Role (admin, course_manager, moderator, support_staff)")
+                    Text("Admin Roles & Permissions", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                    GlassDropdownSelector(
+                        label = "Select User",
+                        items = state.students,
+                        selectedItem = selectedUser,
+                        itemLabel = { "${it.fullName.ifBlank { "User" }} (${it.email})" },
+                        onSelect = { selectedUser = it }
+                    )
+                    GlassDropdownSelector(
+                        label = "Select Role",
+                        items = rolesList,
+                        selectedItem = selectedRole,
+                        itemLabel = { it.uppercase() },
+                        onSelect = { selectedRole = it }
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        PrismaticPillButton(
+                        PearlPrimaryButton(
                             text = "Assign Role",
-                            onClick = { viewModel.updateRole(roleUserId, roleName, "add") },
+                            onClick = { viewModel.updateRole(selectedUser?.id.orEmpty(), selectedRole, "add") },
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedButton(
-                            onClick = { viewModel.updateRole(roleUserId, roleName, "remove") },
+                            onClick = { viewModel.updateRole(selectedUser?.id.orEmpty(), selectedRole, "remove") },
                             modifier = Modifier.weight(1f).height(52.dp)
                         ) {
                             Text("Revoke", color = CourseHubPalette.AuroraCoral)
@@ -183,7 +221,6 @@ fun SuperAdminScreen(
             }
         }
 
-        // Audit Logs
         item {
             Text("Immutable Admin Audit Logs (${state.auditLogs.size})", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
         }
@@ -199,7 +236,6 @@ fun SuperAdminScreen(
             }
         }
 
-        // Security Events
         if (state.securityEvents.isNotEmpty()) {
             item {
                 Text("Security Events (${state.securityEvents.size})", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
@@ -213,5 +249,17 @@ fun SuperAdminScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(label, color = LocalGlassColors.current.textPrimary, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
