@@ -4,7 +4,7 @@ import java.net.URI
 
 object YouTubeUtils {
     private val YT_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
-    private val YT_FALLBACK_REGEX = Regex("(?:youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/|v/)|youtu\.be/)([a-zA-Z0-9_-]{11})")
+    private val YT_FALLBACK_REGEX = Regex("""(?:youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/|v/)|youtu\.be/)([a-zA-Z0-9_-]{11})""")
 
     fun extractVideoId(input: String?): String? {
         if (input.isNullOrBlank()) return null
