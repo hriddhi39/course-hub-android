@@ -648,11 +648,12 @@ fun CourseDetailAndClassroomScreen(
     onOpenDocument: (String) -> Unit,
     viewModel: StudentViewModel = hiltViewModel()
 ) {
-    SecureScreenEffect(enabled = true)
-
     val context = LocalContext.current
     val glass = LocalGlassColors.current
     val session by viewModel.session.collectAsState()
+
+    // Admins can take screenshots; non-admin students have privacy protection enabled
+    SecureScreenEffect(enabled = session?.isAdmin != true)
     val courses by viewModel.allCourses.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
     val course = remember(courses, courseId) { courses.firstOrNull { it.id == courseId } }

@@ -1,6 +1,17 @@
 package com.coursehub.hriddhi.lms.core.media
 
+import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
+import android.graphics.Color as AndroidColor
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -31,7 +42,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -39,15 +49,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.coursehub.hriddhi.lms.core.config.AppConfig
 import com.coursehub.hriddhi.lms.core.designsystem.CourseHubPalette
 import com.coursehub.hriddhi.lms.core.designsystem.GlassBadge
 import com.coursehub.hriddhi.lms.core.security.DynamicWatermarkOverlay
 import com.coursehub.hriddhi.lms.core.security.findActivity
-import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
-import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
-import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
-import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
-import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import kotlinx.coroutines.delay
 
 @Composable
@@ -71,7 +77,7 @@ fun CourseVideoPlayer(
 ) {
     when {
         !youtubeVideoId.isNullOrBlank() -> {
-            YouTubeProGlassPlayer(
+            YouTubeWebViewGlassPlayer(
                 videoId = youtubeVideoId,
                 startPositionSeconds = startPositionSeconds.coerceAtLeast(0),
                 watermarkName = watermarkName,
@@ -118,8 +124,132 @@ fun CourseVideoPlayer(
     }
 }
 
+private class YouTubeBridge(
+    private val mainHandler: Handler,
+    private val onReadyCb: () -> Unit,
+    private val onStateCb: (Int) -> Unit,
+    private val onTimeCb: (Float, Float) -> Unit,
+    private val onErrorCb: (Int) -> Unit
+) {
+    @JavascriptInterface
+    fun onReady() {
+        mainHandler.post { onReadyCb() }
+    }
+
+    @JavascriptInterface
+    fun onStateChange(state: Int) {
+        mainHandler.post { onStateCb(state) }
+    }
+
+    @JavascriptInterface
+    fun onTimeUpdate(current: Float, duration: Float) {
+        mainHandler.post { onTimeCb(current, duration) }
+    }
+
+    @JavascriptInterface
+    fun onError(code: Int) {
+        mainHandler.post { onErrorCb(code) }
+    }
+}
+
+private fun buildYouTubeEmbedHtml(videoId: String, startSeconds: Int, origin: String): String {
+    val safeOrigin = origin.trimEnd('/')
+    return """
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000000; overflow: hidden; }
+  #player, iframe { position: fixed; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+  var player = null;
+  var pollId = null;
+  var tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  var firstScriptTag = document.getElementsByTagName('script')[0];
+  firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+  function onYouTubeIframeAPIReady() {
+    player = new YT.Player('player', {
+      width: '100%',
+      height: '100%',
+      videoId: '$videoId',
+      playerVars: {
+        autoplay: 1,
+        controls: 0,
+        rel: 0,
+        modestbranding: 1,
+        playsinline: 1,
+        fs: 0,
+        iv_load_policy: 3,
+        disablekb: 1,
+        start: $startSeconds,
+        origin: '$safeOrigin'
+      },
+      events: {
+        onReady: function(e) {
+          if (window.AndroidYT) AndroidYT.onReady();
+          try { e.target.playVideo(); } catch (err) {}
+          if (pollId) clearInterval(pollId);
+          pollId = setInterval(function() {
+            if (player && typeof player.getCurrentTime === 'function') {
+              var cur = player.getCurrentTime() || 0;
+              var dur = player.getDuration() || 0;
+              if (window.AndroidYT) AndroidYT.onTimeUpdate(cur, dur);
+            }
+          }, 500);
+        },
+        onStateChange: function(e) {
+          if (window.AndroidYT) AndroidYT.onStateChange(e.data);
+        },
+        onError: function(e) {
+          if (window.AndroidYT) AndroidYT.onError(e.data);
+        }
+      }
+    });
+  }
+
+  window.ytPlay = function() { if (player && player.playVideo) player.playVideo(); };
+  window.ytPause = function() { if (player && player.pauseVideo) player.pauseVideo(); };
+  window.ytSeek = function(sec) { if (player && player.seekTo) player.seekTo(sec, true); };
+  window.ytRate = function(rate) { if (player && player.setPlaybackRate) player.setPlaybackRate(rate); };
+</script>
+</body>
+</html>
+""".trimIndent()
+}
+
+private fun buildDirectIframeFallbackHtml(videoId: String, startSeconds: Int): String {
+    return """
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000000; overflow: hidden; }
+  iframe { position: fixed; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<iframe
+  src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&start=$startSeconds"
+  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+  referrerpolicy="strict-origin-when-cross-origin"
+  allowfullscreen>
+</iframe>
+</body>
+</html>
+""".trimIndent()
+}
+
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubeProGlassPlayer(
+private fun YouTubeWebViewGlassPlayer(
     videoId: String,
     startPositionSeconds: Int,
     watermarkName: String,
@@ -137,10 +267,11 @@ private fun YouTubeProGlassPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var retryCounter by remember(videoId) { mutableIntStateOf(0) }
-    var playerRef by remember(videoId, retryCounter) { mutableStateOf<YouTubePlayer?>(null) }
-    val playerViewHolder = remember(videoId, retryCounter) { arrayOfNulls<YouTubePlayerView>(1) }
+    var useDirectFallback by remember(videoId) { mutableStateOf(false) }
+    val webViewHolder = remember(videoId, retryCounter, useDirectFallback) { arrayOfNulls<WebView>(1) }
+
     var isReady by remember(videoId, retryCounter) { mutableStateOf(false) }
     var playerError by remember(videoId, retryCounter) { mutableStateOf<String?>(null) }
     var isPlaying by remember(videoId, retryCounter) { mutableStateOf(false) }
@@ -153,28 +284,21 @@ private fun YouTubeProGlassPlayer(
     var lastReportedSec by remember(videoId) { mutableIntStateOf(startPositionSeconds) }
     var speedIndex by remember(videoId) { mutableIntStateOf(2) }
 
-    val speeds = remember {
-        listOf(
-            0.5f to PlayerConstants.PlaybackRate.RATE_0_5,
-            0.75f to PlayerConstants.PlaybackRate.RATE_0_75,
-            1.0f to PlayerConstants.PlaybackRate.RATE_1,
-            1.25f to PlayerConstants.PlaybackRate.RATE_1_25,
-            1.5f to PlayerConstants.PlaybackRate.RATE_1_5,
-            2.0f to PlayerConstants.PlaybackRate.RATE_2
-        )
-    }
+    val speeds = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
 
-    // Timeout safety: never spin forever if WebView/YouTube fails to initialize
-    LaunchedEffect(videoId, retryCounter) {
-        delay(12_000)
-        if (!isReady && playerError == null) {
-            isBuffering = false
-            playerError = "Video took too long to load. Tap Retry or check your internet connection."
+    // If JS API doesn't connect within 6 seconds, automatically switch to direct web-style iframe embed!
+    LaunchedEffect(videoId, retryCounter, useDirectFallback) {
+        if (!useDirectFallback) {
+            delay(6500)
+            if (!isReady && playerError == null) {
+                isBuffering = false
+                useDirectFallback = true
+            }
         }
     }
 
     LaunchedEffect(showHud, isPlaying) {
-        if (showHud && isPlaying) {
+        if (showHud && isPlaying && !useDirectFallback) {
             delay(3500)
             showHud = false
         }
@@ -207,21 +331,23 @@ private fun YouTubeProGlassPlayer(
         }
     }
 
-    DisposableEffect(videoId, retryCounter) {
+    DisposableEffect(videoId, retryCounter, useDirectFallback) {
         onDispose {
             runCatching {
-                playerViewHolder[0]?.let { view ->
-                    lifecycleOwner.lifecycle.removeObserver(view)
-                    view.release()
+                webViewHolder[0]?.apply {
+                    stopLoading()
+                    loadUrl("about:blank")
+                    removeAllViews()
+                    destroy()
                 }
             }
-            playerViewHolder[0] = null
-            playerRef = null
+            webViewHolder[0] = null
         }
     }
 
     val safeMax = durationSec.coerceAtLeast(1f)
     val displaySec = (scrubbingSec ?: currentSec).coerceIn(0f, safeMax)
+    val baseOrigin = AppConfig.apiBaseUrl.ifBlank { "https://course-hub-one-opal.vercel.app/" }
 
     Box(
         modifier = modifier
@@ -249,95 +375,117 @@ private fun YouTubeProGlassPlayer(
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(10.dp))
-                GlassBadge(
-                    text = "Tap to Retry",
-                    color = CourseHubPalette.AuroraAqua,
-                    modifier = Modifier.clickable {
-                        playerError = null
-                        isBuffering = true
-                        retryCounter++
-                    }
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassBadge(
+                        text = "Retry",
+                        color = CourseHubPalette.AuroraAqua,
+                        modifier = Modifier.clickable {
+                            playerError = null
+                            isBuffering = true
+                            useDirectFallback = false
+                            retryCounter++
+                        }
+                    )
+                    GlassBadge(
+                        text = "Web Embed Mode",
+                        color = CourseHubPalette.AuroraLime,
+                        modifier = Modifier.clickable {
+                            playerError = null
+                            isBuffering = false
+                            useDirectFallback = true
+                            retryCounter++
+                        }
+                    )
+                }
             }
         } else {
-            key(videoId, retryCounter) {
+            key(videoId, retryCounter, useDirectFallback) {
                 AndroidView(
                     factory = { ctx ->
-                        YouTubePlayerView(ctx).apply {
-                            playerViewHolder[0] = this
-                            enableAutomaticInitialization = false
-                            runCatching {
-                                lifecycleOwner.lifecycle.addObserver(this)
-                                val options = IFramePlayerOptions.Builder()
-                                    .controls(0)
-                                    .rel(0)
-                                    .ivLoadPolicy(3)
-                                    .ccLoadPolicy(0)
-                                    .origin("https://www.youtube.com")
-                                    .build()
-                                // handleNetworkEvents = false prevents hanging on Android 13-15 network observer!
-                                initialize(
-                                    object : AbstractYouTubePlayerListener() {
-                                        override fun onReady(youTubePlayer: YouTubePlayer) {
-                                            playerRef = youTubePlayer
-                                            isReady = true
-                                            youTubePlayer.loadVideo(videoId, startPositionSeconds.toFloat())
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(AndroidColor.BLACK)
+                            webViewHolder[0] = this
+
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                databaseEnabled = true
+                                mediaPlaybackRequiresUserGesture = false
+                                loadWithOverviewMode = true
+                                useWideViewPort = true
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                                userAgentString = userAgentString.replace("; wv", "")
+                            }
+
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val url = request?.url?.toString().orEmpty()
+                                    val allow = url.contains("youtube.com/embed") ||
+                                        url.contains("youtube-nocookie.com/embed") ||
+                                        url.startsWith(baseOrigin)
+                                    return !allow
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    if (useDirectFallback) {
+                                        isBuffering = false
+                                    }
+                                }
+                            }
+
+                            if (!useDirectFallback) {
+                                val bridge = YouTubeBridge(
+                                    mainHandler = mainHandler,
+                                    onReadyCb = {
+                                        isReady = true
+                                        isBuffering = false
+                                    },
+                                    onStateCb = { state ->
+                                        // YT states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
+                                        isPlaying = state == 1
+                                        isBuffering = state == 3
+                                        if (state == 0) {
                                             isBuffering = false
-                                        }
-
-                                        override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
-                                            currentSec = second
-                                            if (isBuffering && second > 0f) isBuffering = false
-                                            val secInt = second.toInt()
-                                            if (secInt - lastReportedSec >= 10 || (secInt > 0 && secInt < lastReportedSec)) {
-                                                lastReportedSec = secInt
-                                                onPositionChanged(secInt)
-                                            }
-                                        }
-
-                                        override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) {
-                                            if (duration > 0f) durationSec = duration
-                                        }
-
-                                        override fun onError(
-                                            youTubePlayer: YouTubePlayer,
-                                            error: PlayerConstants.PlayerError
-                                        ) {
-                                            isBuffering = false
-                                            playerError = when (error) {
-                                                PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER ->
-                                                    "Embedding is disabled on this YouTube video. Enable 'Allow embedding' in YouTube Studio."
-                                                PlayerConstants.PlayerError.VIDEO_NOT_FOUND ->
-                                                    "YouTube video not found or set to Private (use Unlisted)."
-                                                else -> "Video playback error: ${error.name}"
-                                            }
-                                        }
-
-                                        override fun onStateChange(
-                                            youTubePlayer: YouTubePlayer,
-                                            state: PlayerConstants.PlayerState
-                                        ) {
-                                            isPlaying = state == PlayerConstants.PlayerState.PLAYING
-                                            isBuffering = state == PlayerConstants.PlayerState.BUFFERING
-                                            if (state == PlayerConstants.PlayerState.VIDEO_CUED ||
-                                                state == PlayerConstants.PlayerState.UNSTARTED ||
-                                                state == PlayerConstants.PlayerState.PAUSED
-                                            ) {
-                                                isBuffering = false
-                                            }
-                                            if (state == PlayerConstants.PlayerState.ENDED) {
-                                                isBuffering = false
-                                                onPositionChanged(durationSec.toInt())
-                                                onCompleted()
-                                            }
+                                            onPositionChanged(durationSec.toInt())
+                                            onCompleted()
                                         }
                                     },
-                                    false,
-                                    options
+                                    onTimeCb = { cur, dur ->
+                                        if (dur > 0f) durationSec = dur
+                                        currentSec = cur
+                                        if (isBuffering && cur > 0f) isBuffering = false
+                                        val secInt = cur.toInt()
+                                        if (secInt - lastReportedSec >= 10 || (secInt > 0 && secInt < lastReportedSec)) {
+                                            lastReportedSec = secInt
+                                            onPositionChanged(secInt)
+                                        }
+                                    },
+                                    onErrorCb = { code ->
+                                        isBuffering = false
+                                        if (code == 101 || code == 150) {
+                                            playerError = "Embedding is disabled on this video in YouTube Studio."
+                                        } else {
+                                            // Switch seamlessly to direct iframe embed on JS API error
+                                            useDirectFallback = true
+                                        }
+                                    }
                                 )
-                            }.onFailure { err ->
-                                isBuffering = false
-                                playerError = err.message ?: "Unable to initialize video player."
+                                addJavascriptInterface(bridge, "AndroidYT")
+                                val html = buildYouTubeEmbedHtml(videoId, startPositionSeconds, baseOrigin)
+                                loadDataWithBaseURL(baseOrigin, html, "text/html", "UTF-8", null)
+                            } else {
+                                val html = buildDirectIframeFallbackHtml(videoId, startPositionSeconds)
+                                loadDataWithBaseURL(baseOrigin, html, "text/html", "UTF-8", null)
                             }
                         }
                     },
@@ -346,8 +494,8 @@ private fun YouTubeProGlassPlayer(
             }
         }
 
-        // Transparent Gesture Shield
-        if (playerError == null) {
+        // Gesture Shield & Custom Liquid Glass HUD (active in JS API mode; direct fallback uses native YouTube controls)
+        if (playerError == null && !useDirectFallback) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -362,7 +510,7 @@ private fun YouTubeProGlassPlayer(
                                     (currentSec - 10f).coerceAtLeast(0f)
                                 }
                                 currentSec = target
-                                playerRef?.seekTo(target)
+                                webViewHolder[0]?.evaluateJavascript("window.ytSeek($target);", null)
                                 showHud = true
                             }
                         )
@@ -386,9 +534,34 @@ private fun YouTubeProGlassPlayer(
             )
         }
 
+        // Fullscreen / Focus mini bar when in Direct Fallback Mode
+        if (useDirectFallback && playerError == null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+            ) {
+                if (onToggleFocusMode != null) {
+                    IconButton(onClick = onToggleFocusMode, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            if (focusMode) Icons.Rounded.CenterFocusStrong else Icons.Rounded.CenterFocusWeak,
+                            contentDescription = "Focus Mode",
+                            tint = if (focusMode) CourseHubPalette.AuroraAqua else Color.White
+                        )
+                    }
+                }
+                IconButton(onClick = { isFullscreen = !isFullscreen }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        contentDescription = "Fullscreen",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+
         // Floating Liquid Glass HUD Overlay
         AnimatedVisibility(
-            visible = showHud && playerError == null,
+            visible = showHud && playerError == null && !useDirectFallback,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -413,11 +586,11 @@ private fun YouTubeProGlassPlayer(
                     modifier = Modifier.align(Alignment.TopEnd)
                 ) {
                     GlassBadge(
-                        text = "${speeds[speedIndex].first}x",
+                        text = "${speeds[speedIndex]}x",
                         color = CourseHubPalette.AuroraLime,
                         modifier = Modifier.clickable {
                             speedIndex = (speedIndex + 1) % speeds.size
-                            playerRef?.setPlaybackRate(speeds[speedIndex].second)
+                            webViewHolder[0]?.evaluateJavascript("window.ytRate(${speeds[speedIndex]});", null)
                         }
                     )
                     if (onToggleFocusMode != null) {
@@ -453,7 +626,7 @@ private fun YouTubeProGlassPlayer(
                     IconButton(onClick = {
                         val t = (currentSec - 10f).coerceAtLeast(0f)
                         currentSec = t
-                        playerRef?.seekTo(t)
+                        webViewHolder[0]?.evaluateJavascript("window.ytSeek($t);", null)
                     }) {
                         Icon(Icons.Rounded.Replay10, contentDescription = "Back 10s", tint = Color.White)
                     }
@@ -465,13 +638,8 @@ private fun YouTubeProGlassPlayer(
                             .background(Color.White.copy(alpha = 0.22f))
                             .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
                             .clickable {
-                                val p = playerRef
-                                if (p != null) {
-                                    if (isPlaying) p.pause() else p.play()
-                                } else {
-                                    isBuffering = true
-                                    retryCounter++
-                                }
+                                val cmd = if (isPlaying) "window.ytPause();" else "window.ytPlay();"
+                                webViewHolder[0]?.evaluateJavascript(cmd, null)
                             }
                     ) {
                         Icon(
@@ -484,7 +652,7 @@ private fun YouTubeProGlassPlayer(
                     IconButton(onClick = {
                         val t = (currentSec + 10f).coerceAtMost(safeMax)
                         currentSec = t
-                        playerRef?.seekTo(t)
+                        webViewHolder[0]?.evaluateJavascript("window.ytSeek($t);", null)
                     }) {
                         Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10s", tint = Color.White)
                     }
@@ -507,7 +675,7 @@ private fun YouTubeProGlassPlayer(
                             val finalSec = (scrubbingSec ?: currentSec).coerceIn(0f, safeMax)
                             currentSec = finalSec
                             scrubbingSec = null
-                            playerRef?.seekTo(finalSec)
+                            webViewHolder[0]?.evaluateJavascript("window.ytSeek($finalSec);", null)
                             onPositionChanged(finalSec.toInt())
                         },
                         valueRange = 0f..safeMax,

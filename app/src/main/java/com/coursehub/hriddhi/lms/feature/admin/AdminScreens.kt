@@ -382,7 +382,8 @@ fun AdminControlCenterScreen(
     onOpenSuperAdmin: () -> Unit,
     viewModel: AdminViewModel = hiltViewModel()
 ) {
-    SecureScreenEffect(enabled = true)
+    // Admins are allowed to take screenshots
+    SecureScreenEffect(enabled = false)
 
     val context = LocalContext.current
     val session by viewModel.session.collectAsState()

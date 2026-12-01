@@ -150,9 +150,10 @@ fun DirectChatScreen(
     onBack: (() -> Unit)? = null,
     viewModel: ChatViewModel = hiltViewModel()
 ) {
-    SecureScreenEffect(enabled = true)
-
     val session by viewModel.session.collectAsState()
+
+    // Admins can take screenshots; non-admin students have privacy protection enabled
+    SecureScreenEffect(enabled = session?.isAdmin != true)
     val messages by viewModel.messages.collectAsState()
     val hasMore by viewModel.hasMoreOlder.collectAsState()
     val draft by viewModel.draft.collectAsState()

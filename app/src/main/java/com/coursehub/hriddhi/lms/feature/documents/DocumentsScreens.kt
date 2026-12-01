@@ -219,13 +219,14 @@ fun ProtectedDocumentViewerScreen(
     onBack: () -> Unit,
     viewModel: DocumentsViewModel = hiltViewModel()
 ) {
-    SecureScreenEffect(enabled = true)
-
     val file by viewModel.openedFile.collectAsState()
     val docxParagraphs by viewModel.docxParagraphs.collectAsState()
     val loading by viewModel.isLoadingDoc.collectAsState()
     val error by viewModel.statusMessage.collectAsState()
     val session by viewModel.session.collectAsState()
+
+    // Admins can take screenshots; non-admin students have privacy protection enabled
+    SecureScreenEffect(enabled = session?.isAdmin != true)
     val glass = LocalGlassColors.current
     var pages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
 

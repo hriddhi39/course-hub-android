@@ -38,7 +38,8 @@ fun Context.findActivity(): Activity? {
 }
 
 /**
- * Applies Android FLAG_SECURE on protected screens to block screenshots & OS screen recording.
+ * Applies Android FLAG_SECURE for non-admin users to block screenshots & screen recording.
+ * When enabled == false (e.g. for Admins / Super Admins), FLAG_SECURE is explicitly cleared.
  */
 @Composable
 fun SecureScreenEffect(enabled: Boolean = true) {
@@ -47,6 +48,8 @@ fun SecureScreenEffect(enabled: Boolean = true) {
         val window = context.findActivity()?.window
         if (enabled) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         onDispose {
             if (enabled) {

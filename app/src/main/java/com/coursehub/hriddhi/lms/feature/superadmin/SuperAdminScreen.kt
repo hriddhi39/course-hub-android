@@ -88,7 +88,8 @@ fun SuperAdminScreen(
     onBack: () -> Unit,
     viewModel: SuperAdminViewModel = hiltViewModel()
 ) {
-    SecureScreenEffect(enabled = true)
+    // Super Admins are allowed to take screenshots
+    SecureScreenEffect(enabled = false)
 
     val session by viewModel.session.collectAsState()
     val state by viewModel.uiState.collectAsState()
