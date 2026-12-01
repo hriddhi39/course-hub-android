@@ -1,6 +1,7 @@
 package com.coursehub.hriddhi.lms.feature.notifications
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -122,6 +123,7 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
             }
         }
 
+        @SuppressLint("MissingPermission")
         fun showSystemNotification(
             context: Context,
             channelId: String,

@@ -261,9 +261,9 @@ class AppUpdateManager @Inject constructor(
     private fun extractSignerDigests(info: android.content.pm.PackageInfo): Set<String> {
         val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val signingInfo = info.signingInfo ?: return emptySet()
-            if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+            (if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory).orEmpty()
         } else {
-            info.signatures ?: emptyArray()
+            info.signatures.orEmpty()
         }
         return sigs.map { sig ->
             MessageDigest.getInstance("SHA-256")
