@@ -33,6 +33,7 @@ class AdminRepository @Inject constructor(
                     phone = phone?.trim()?.ifBlank { null }
                 )
             )
+            Unit
         }
 
     suspend fun setStudentSuspended(userId: String, suspend: Boolean, reason: String? = null): Result<Unit> =
@@ -44,6 +45,7 @@ class AdminRepository @Inject constructor(
                     reason = reason
                 )
             )
+            Unit
         }
 
     suspend fun resetStudentPassword(userId: String, tempPassword: String): Result<Unit> = runCatching {
@@ -55,14 +57,17 @@ class AdminRepository @Inject constructor(
                 forceChange = true
             )
         )
+        Unit
     }
 
     suspend fun terminateUserSessions(userId: String): Result<Unit> = runCatching {
         api.performStudentAction(AdminStudentActionRequest(action = "terminate_sessions", userId = userId))
+        Unit
     }
 
     suspend fun deleteStudent(userId: String): Result<Unit> = runCatching {
         api.performStudentAction(AdminStudentActionRequest(action = "delete", userId = userId))
+        Unit
     }
 
     suspend fun getCoursesBundle(): Result<AdminCoursesResponse> = runCatching {
@@ -89,6 +94,7 @@ class AdminRepository @Inject constructor(
                 publication_status = "published"
             )
         )
+        Unit
     }
 
     suspend fun createModule(courseId: String, title: String, sortOrder: Int): Result<Unit> = runCatching {
@@ -100,6 +106,7 @@ class AdminRepository @Inject constructor(
                 sort_order = sortOrder
             )
         )
+        Unit
     }
 
     suspend fun createLesson(
@@ -120,6 +127,7 @@ class AdminRepository @Inject constructor(
                 is_published = true
             )
         )
+        Unit
     }
 
     suspend fun toggleLessonLock(lessonId: String, locked: Boolean): Result<Unit> = runCatching {
@@ -130,10 +138,12 @@ class AdminRepository @Inject constructor(
                 is_locked = locked
             )
         )
+        Unit
     }
 
     suspend fun deleteCourse(courseId: String): Result<Unit> = runCatching {
         api.performCourseAction(AdminCourseActionRequest(entity = "delete_course", id = courseId))
+        Unit
     }
 
     suspend fun getEnrollments(): Result<List<EnrollmentDto>> = runCatching {
@@ -142,6 +152,7 @@ class AdminRepository @Inject constructor(
 
     suspend fun saveEnrollment(req: AdminEnrollmentRequest): Result<Unit> = runCatching {
         api.saveEnrollment(req)
+        Unit
     }
 
     suspend fun getDocuments(): Result<List<DocumentDto>> = runCatching {
@@ -173,11 +184,13 @@ class AdminRepository @Inject constructor(
                 category = category.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
                 allowDownload = allowDownload.toString().toRequestBody("text/plain".toMediaTypeOrNull())
             )
+            Unit
         }
     }
 
     suspend fun deleteDocument(docId: String): Result<Unit> = runCatching {
         api.deleteAdminDocument(DeleteDocumentRequest(docId))
+        Unit
     }
 
     suspend fun publishAnnouncement(title: String, content: String, targetScope: String, courseId: String?): Result<Int> =
@@ -195,5 +208,6 @@ class AdminRepository @Inject constructor(
 
     suspend fun updateUserRole(userId: String, role: String, mode: String): Result<Unit> = runCatching {
         api.updateUserRole(AdminRoleRequest(userId, role, mode))
+        Unit
     }
 }

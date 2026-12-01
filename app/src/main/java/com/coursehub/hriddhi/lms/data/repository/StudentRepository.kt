@@ -226,6 +226,7 @@ class StudentRepository @Inject constructor(
                 )
                 OfflineSyncWorker.schedule(context)
             }
+            Unit
         }
 
     suspend fun markNotificationRead(id: String) {

@@ -114,6 +114,7 @@ class AuthRepository @Inject constructor(
             filter { eq("id", uid) }
         }
         refreshSessionProfile(uid)
+        Unit
     }
 
     suspend fun updateProfileDetails(fullName: String, phone: String?, bio: String?): Result<Unit> = runCatching {
@@ -126,6 +127,7 @@ class AuthRepository @Inject constructor(
             filter { eq("id", uid) }
         }
         refreshSessionProfile(uid)
+        Unit
     }
 
     suspend fun refreshSessionProfile(userId: String): UserSessionState? {
