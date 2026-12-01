@@ -1,0 +1,296 @@
+package com.coursehub.hriddhi.lms.navigation
+
+import android.net.Uri
+import androidx.compose.animation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.NavType
+import androidx.navigation.compose.*
+import androidx.navigation.navArgument
+import com.coursehub.hriddhi.lms.core.designsystem.*
+import com.coursehub.hriddhi.lms.core.network.ConnectivityMonitor
+import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
+import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
+import com.coursehub.hriddhi.lms.data.repository.AuthRepository
+import com.coursehub.hriddhi.lms.data.repository.ChatRepository
+import com.coursehub.hriddhi.lms.data.repository.StudentRepository
+import com.coursehub.hriddhi.lms.feature.admin.AdminControlCenterScreen
+import com.coursehub.hriddhi.lms.feature.auth.*
+import com.coursehub.hriddhi.lms.feature.chat.DirectChatScreen
+import com.coursehub.hriddhi.lms.feature.documents.DocumentsVaultScreen
+import com.coursehub.hriddhi.lms.feature.documents.ProtectedDocumentViewerScreen
+import com.coursehub.hriddhi.lms.feature.notifications.NotificationsScreen
+import com.coursehub.hriddhi.lms.feature.settings.AppUpdateDialog
+import com.coursehub.hriddhi.lms.feature.settings.SettingsScreen
+import com.coursehub.hriddhi.lms.feature.settings.SettingsViewModel
+import com.coursehub.hriddhi.lms.feature.student.CourseDetailAndClassroomScreen
+import com.coursehub.hriddhi.lms.feature.student.MarketplaceScreen
+import com.coursehub.hriddhi.lms.feature.student.StudentDashboardScreen
+import com.coursehub.hriddhi.lms.feature.superadmin.SuperAdminScreen
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class AppRootViewModel @Inject constructor(
+    private val authRepository: AuthRepository,
+    preferences: UserPreferences,
+    connectivityMonitor: ConnectivityMonitor,
+    studentRepository: StudentRepository,
+    chatRepository: ChatRepository
+) : ViewModel() {
+
+    val isInitializing = authRepository.isInitializing
+    val session = authRepository.sessionState
+    val prefs = preferences.state.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferencesState())
+    val isOnline = connectivityMonitor.isOnline
+    val pendingSyncCount = studentRepository.observePendingSyncCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    val unreadAdminChatCount = chatRepository.observeConversations()
+        .map { list -> list.sumOf { it.unreadByAdmin } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    init {
+        viewModelScope.launch { authRepository.bootstrapSession() }
+    }
+
+    fun signOut() = viewModelScope.launch { authRepository.signOut() }
+}
+
+object Routes {
+    const val LOGIN = "login"
+    const val REGISTER = "register"
+    const val DASHBOARD = "dashboard"
+    const val MARKETPLACE = "marketplace"
+    const val DOCUMENTS = "documents"
+    const val CHAT = "chat"
+    const val ADMIN = "admin"
+    const val SUPER_ADMIN = "super_admin"
+    const val SETTINGS = "settings"
+    const val NOTIFICATIONS = "notifications"
+    const val COURSE_DETAIL = "course/{courseId}"
+    const val DOC_VIEWER = "doc/{docId}"
+    const val CONVERSATION = "conversation/{conversationId}/{peerName}"
+}
+
+@Composable
+fun CourseHubAppRoot(
+    deepLinkConversationId: String?,
+    deepLinkPeerName: String?,
+    onDeepLinkConsumed: () -> Unit,
+    rootViewModel: AppRootViewModel = hiltViewModel(),
+    settingsViewModel: SettingsViewModel = hiltViewModel()
+) {
+    val prefs by rootViewModel.prefs.collectAsState()
+    val initializing by rootViewModel.isInitializing.collectAsState()
+    val session by rootViewModel.session.collectAsState()
+    val isOnline by rootViewModel.isOnline.collectAsState()
+    val pendingSync by rootViewModel.pendingSyncCount.collectAsState()
+    val unreadAdminChats by rootViewModel.unreadAdminChatCount.collectAsState()
+    val pendingUpdate by settingsViewModel.availableUpdate.collectAsState()
+    val updateDownloadState by settingsViewModel.downloadState.collectAsState()
+
+    LaunchedEffect(Unit) {
+        settingsViewModel.checkForUpdates(silentIfUpToDate = true)
+    }
+
+    CourseHubTheme(
+        darkTheme = prefs.darkTheme,
+        userReducedMotion = prefs.reducedMotion
+    ) {
+        when {
+            initializing -> {
+                LiquidAmbientBackground {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = CourseHubPalette.AuroraAqua)
+                    }
+                }
+            }
+            session == null -> {
+                var showRegister by remember { mutableStateOf(false) }
+                if (showRegister) {
+                    RegisterScreen(onNavigateLogin = { showRegister = false })
+                } else {
+                    LoginScreen(onNavigateRegister = { showRegister = true })
+                }
+            }
+            session!!.isSuspended -> {
+                SuspendedAccountScreen(
+                    reason = session!!.profile.suspendedReason,
+                    onSignOut = rootViewModel::signOut
+                )
+            }
+            session!!.requiresPasswordChange -> {
+                ForcePasswordChangeScreen()
+            }
+            session!!.isInMaintenance -> {
+                MaintenanceScreen(
+                    message = session!!.settings.maintenanceMessage,
+                    onSignOut = rootViewModel::signOut
+                )
+            }
+            else -> {
+                val activeSession = session!!
+                val navController = rememberNavController()
+                val backStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = backStackEntry?.destination?.route
+
+                // Handle FCM notification tap -> jump directly to target student conversation
+                LaunchedEffect(deepLinkConversationId) {
+                    if (!deepLinkConversationId.isNullOrBlank()) {
+                        val safeName = Uri.encode(deepLinkPeerName ?: "Student")
+                        navController.navigate("conversation/$deepLinkConversationId/$safeName")
+                        onDeepLinkConsumed()
+                    }
+                }
+
+                val bottomItems = remember(activeSession.isAdmin, unreadAdminChats) {
+                    buildList {
+                        add(GlassNavItem(Routes.DASHBOARD, "Home", Icons.Rounded.SpaceDashboard))
+                        add(GlassNavItem(Routes.MARKETPLACE, "Courses", Icons.Rounded.Explore))
+                        add(GlassNavItem(Routes.DOCUMENTS, "Vault", Icons.Rounded.Description))
+                        if (activeSession.isAdmin) {
+                            add(GlassNavItem(Routes.ADMIN, "Admin", Icons.Rounded.AdminPanelSettings, badgeCount = unreadAdminChats))
+                        } else {
+                            add(GlassNavItem(Routes.CHAT, "Chat", Icons.Rounded.ChatBubble))
+                        }
+                        add(GlassNavItem(Routes.SETTINGS, "Settings", Icons.Rounded.Tune))
+                    }
+                }
+
+                val showBottomBar = currentRoute in bottomItems.map { it.route }
+
+                LiquidAmbientBackground {
+                    Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            OfflineStatusBanner(isOffline = !isOnline, pendingSyncCount = pendingSync)
+
+                            NavHost(
+                                navController = navController,
+                                startDestination = Routes.DASHBOARD,
+                                enterTransition = { fadeIn() + slideInHorizontally { it / 16 } },
+                                exitTransition = { fadeOut() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                composable(Routes.DASHBOARD) {
+                                    StudentDashboardScreen(
+                                        onOpenCourse = { id -> navController.navigate("course/$id") },
+                                        onOpenMarketplace = { navController.navigate(Routes.MARKETPLACE) },
+                                        onOpenDocuments = { navController.navigate(Routes.DOCUMENTS) },
+                                        onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                                        onOpenAdmin = { navController.navigate(Routes.ADMIN) }
+                                    )
+                                }
+                                composable(Routes.MARKETPLACE) {
+                                    MarketplaceScreen(
+                                        onOpenCourseDetail = { id -> navController.navigate("course/$id") }
+                                    )
+                                }
+                                composable(Routes.DOCUMENTS) {
+                                    DocumentsVaultScreen(
+                                        onOpenViewer = { docId -> navController.navigate("doc/$docId") }
+                                    )
+                                }
+                                composable(Routes.CHAT) {
+                                    DirectChatScreen(
+                                        explicitConversationId = null,
+                                        peerTitle = "Course Hub Admin"
+                                    )
+                                }
+                                composable(Routes.ADMIN) {
+                                    AdminControlCenterScreen(
+                                        onOpenConversation = { convId, name ->
+                                            navController.navigate("conversation/$convId/${Uri.encode(name)}")
+                                        },
+                                        onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN) }
+                                    )
+                                }
+                                composable(Routes.SUPER_ADMIN) {
+                                    SuperAdminScreen(onBack = { navController.popBackStack() })
+                                }
+                                composable(Routes.SETTINGS) {
+                                    SettingsScreen(viewModel = settingsViewModel)
+                                }
+                                composable(Routes.NOTIFICATIONS) {
+                                    NotificationsScreen(onBack = { navController.popBackStack() })
+                                }
+                                composable(
+                                    route = Routes.COURSE_DETAIL,
+                                    arguments = listOf(navArgument("courseId") { type = NavType.StringType })
+                                ) { entry ->
+                                    val cid = entry.arguments?.getString("courseId").orEmpty()
+                                    CourseDetailAndClassroomScreen(
+                                        courseId = cid,
+                                        onBack = { navController.popBackStack() },
+                                        onOpenDirectChat = { navController.navigate(Routes.CHAT) },
+                                        onOpenDocument = { docId -> navController.navigate("doc/$docId") }
+                                    )
+                                }
+                                composable(
+                                    route = Routes.DOC_VIEWER,
+                                    arguments = listOf(navArgument("docId") { type = NavType.StringType })
+                                ) { entry ->
+                                    val docId = entry.arguments?.getString("docId").orEmpty()
+                                    ProtectedDocumentViewerScreen(
+                                        docId = docId,
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+                                composable(
+                                    route = Routes.CONVERSATION,
+                                    arguments = listOf(
+                                        navArgument("conversationId") { type = NavType.StringType },
+                                        navArgument("peerName") { type = NavType.StringType }
+                                    )
+                                ) { entry ->
+                                    val convId = entry.arguments?.getString("conversationId").orEmpty()
+                                    val peer = Uri.decode(entry.arguments?.getString("peerName") ?: "Student")
+                                    DirectChatScreen(
+                                        explicitConversationId = convId,
+                                        peerTitle = peer,
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (showBottomBar) {
+                            GlassFloatingNavBar(
+                                items = bottomItems,
+                                currentRoute = currentRoute,
+                                onSelect = { item ->
+                                    navController.navigate(item.route) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
+                        }
+                    }
+                }
+
+                // Automatic in-app update dialog (supports mandatory updates!)
+                pendingUpdate?.let { info ->
+                    AppUpdateDialog(
+                        update = info,
+                        downloadState = updateDownloadState,
+                        updateManager = settingsViewModel.updateManager,
+                        onDownload = { settingsViewModel.startUpdateDownload(info) },
+                        onDismiss = { settingsViewModel.dismissOptionalUpdate() }
+                    )
+                }
+            }
+        }
+    }
+}

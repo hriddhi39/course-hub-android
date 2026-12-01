@@ -1,0 +1,302 @@
+package com.coursehub.hriddhi.lms.feature.settings
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.coursehub.hriddhi.lms.core.config.AppConfig
+import com.coursehub.hriddhi.lms.core.designsystem.*
+import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
+import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
+import com.coursehub.hriddhi.lms.core.updater.*
+import com.coursehub.hriddhi.lms.data.repository.AuthRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    private val authRepository: AuthRepository,
+    private val preferences: UserPreferences,
+    val updateManager: AppUpdateManager
+) : ViewModel() {
+
+    val session = authRepository.sessionState
+    val prefs: StateFlow<AppPreferencesState> = preferences.state
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferencesState())
+
+    private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
+
+    private val _downloadState = MutableStateFlow<UpdateDownloadState?>(null)
+    val downloadState: StateFlow<UpdateDownloadState?> = _downloadState.asStateFlow()
+
+    private val _status = MutableStateFlow<String?>(null)
+    val status: StateFlow<String?> = _status.asStateFlow()
+
+    fun setDarkTheme(enabled: Boolean) = viewModelScope.launch { preferences.setDarkTheme(enabled) }
+    fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { preferences.setReducedMotion(enabled) }
+    fun setPushMessages(enabled: Boolean) = viewModelScope.launch { preferences.setPushMessagesEnabled(enabled) }
+    fun setPushAnnouncements(enabled: Boolean) = viewModelScope.launch { preferences.setPushAnnouncementsEnabled(enabled) }
+
+    fun saveProfile(fullName: String, phone: String, bio: String) {
+        viewModelScope.launch {
+            authRepository.updateProfileDetails(fullName, phone, bio)
+                .onSuccess { _status.value = "Profile updated." }
+                .onFailure { _status.value = it.message }
+        }
+    }
+
+    fun checkForUpdates(silentIfUpToDate: Boolean = false) {
+        viewModelScope.launch {
+            updateManager.checkForUpdate()
+                .onSuccess { info ->
+                    _availableUpdate.value = info
+                    if (info == null && !silentIfUpToDate) {
+                        _status.value = "You are on the latest version (v${AppConfig.versionName})."
+                    }
+                }
+                .onFailure {
+                    if (!silentIfUpToDate) _status.value = "Could not reach update server."
+                }
+        }
+    }
+
+    fun startUpdateDownload(update: AppUpdateInfo) {
+        viewModelScope.launch {
+            updateManager.downloadAndVerifyApk(update).collect { st ->
+                _downloadState.value = st
+            }
+        }
+    }
+
+    fun dismissOptionalUpdate() {
+        if (_availableUpdate.value?.isMandatory != true) {
+            _availableUpdate.value = null
+            _downloadState.value = null
+        }
+    }
+
+    fun signOut() = viewModelScope.launch { authRepository.signOut() }
+}
+
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel = hiltViewModel()
+) {
+    val session by viewModel.session.collectAsState()
+    val prefs by viewModel.prefs.collectAsState()
+    val update by viewModel.availableUpdate.collectAsState()
+    val downloadState by viewModel.downloadState.collectAsState()
+    val status by viewModel.status.collectAsState()
+    val glass = LocalGlassColors.current
+    val profile = session?.profile
+
+    var fullName by remember(profile) { mutableStateOf(profile?.fullName.orEmpty()) }
+    var phone by remember(profile) { mutableStateOf(profile?.phone.orEmpty()) }
+    var bio by remember(profile) { mutableStateOf(profile?.bio.orEmpty()) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Text("Profile & Settings", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
+        }
+
+        status?.let { item { GlassBadge(it, CourseHubPalette.AuroraAqua) } }
+
+        // Profile Card
+        item {
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PrismaticAvatarRing(initials = fullName.ifBlank { profile?.email ?: "CH" }, size = 54.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(profile?.email.orEmpty(), style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                            Text(
+                                "Roles: ${session?.roles?.joinToString { it.wire } ?: "student"}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = CourseHubPalette.AuroraAqua
+                            )
+                        }
+                    }
+                    GlassTextField(fullName, { fullName = it }, "Full Name")
+                    GlassTextField(phone, { phone = it }, "Phone Number")
+                    GlassTextField(bio, { bio = it }, "Bio", singleLine = false)
+                    PrismaticPillButton(
+                        text = "Save Profile",
+                        onClick = { viewModel.saveProfile(fullName, phone, bio) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        // Visual & Accessibility Preferences
+        item {
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Liquid Glass & Notifications", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                    SettingSwitchRow("Dark Liquid Glass Theme", prefs.darkTheme, viewModel::setDarkTheme)
+                    SettingSwitchRow("Reduced Motion (Battery / Accessibility)", prefs.reducedMotion, viewModel::setReducedMotion)
+                    SettingSwitchRow("Message Push Notifications", prefs.pushMessagesEnabled, viewModel::setPushMessages)
+                    SettingSwitchRow("Announcement Notifications", prefs.pushAnnouncementsEnabled, viewModel::setPushAnnouncements)
+                }
+            }
+        }
+
+        // Built-in App Update System
+        item {
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            Text("Application Updates", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                            Text(
+                                "Installed: v${AppConfig.versionName} (Build ${AppConfig.versionCode})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = glass.textSecondary
+                            )
+                        }
+                        GlassBadge("Verified APK", CourseHubPalette.AuroraLime)
+                    }
+                    PrismaticPillButton(
+                        text = "Check for Updates",
+                        icon = Icons.Rounded.SystemUpdate,
+                        onClick = { viewModel.checkForUpdates(silentIfUpToDate = false) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        // Logout
+        item {
+            OutlinedButton(
+                onClick = { viewModel.signOut() },
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                Icon(Icons.Rounded.Logout, contentDescription = null, tint = CourseHubPalette.AuroraCoral)
+                Spacer(Modifier.width(8.dp))
+                Text("Sign Out Securely", color = CourseHubPalette.AuroraCoral)
+            }
+        }
+    }
+
+    update?.let { info ->
+        AppUpdateDialog(
+            update = info,
+            downloadState = downloadState,
+            updateManager = viewModel.updateManager,
+            onDownload = { viewModel.startUpdateDownload(info) },
+            onDismiss = { viewModel.dismissOptionalUpdate() }
+        )
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(label, color = LocalGlassColors.current.textPrimary, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+fun AppUpdateDialog(
+    update: AppUpdateInfo,
+    downloadState: UpdateDownloadState?,
+    updateManager: AppUpdateManager,
+    onDownload: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+
+    AlertDialog(
+        onDismissRequest = { if (!update.isMandatory) onDismiss() },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Update Available • v${update.versionName}")
+                if (update.isMandatory) GlassBadge("Required", CourseHubPalette.AuroraCoral)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                update.mandatoryReason?.let {
+                    Text(it, color = CourseHubPalette.AuroraAmber)
+                }
+                Text(update.releaseNotes, style = MaterialTheme.typography.bodyMedium)
+
+                when (downloadState) {
+                    is UpdateDownloadState.Downloading -> {
+                        Text("Downloading securely... ${downloadState.percent}%")
+                        LinearProgressIndicator(
+                            progress = { downloadState.percent / 100f },
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+                        )
+                    }
+                    UpdateDownloadState.Verifying -> {
+                        Text("Verifying SHA-256 checksum & signing certificate...")
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    is UpdateDownloadState.ReadyToInstall -> {
+                        Text("Verified ✓ Ready to install.", color = CourseHubPalette.AuroraLime)
+                    }
+                    is UpdateDownloadState.Error -> {
+                        Text(downloadState.message, color = CourseHubPalette.AuroraCoral)
+                    }
+                    null -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            when (val st = downloadState) {
+                is UpdateDownloadState.ReadyToInstall -> {
+                    Button(onClick = {
+                        if (!updateManager.canInstallPackages()) {
+                            context.startActivity(updateManager.createInstallPermissionIntent())
+                        } else {
+                            context.startActivity(updateManager.createInstallApkIntent(st.apkFile))
+                        }
+                    }) {
+                        Text("Install Update")
+                    }
+                }
+                is UpdateDownloadState.Downloading, UpdateDownloadState.Verifying -> {
+                    Button(onClick = {}, enabled = false) { Text("Working...") }
+                }
+                else -> {
+                    Button(onClick = onDownload) { Text("Update Now") }
+                }
+            }
+        },
+        dismissButton = {
+            if (!update.isMandatory) {
+                TextButton(onClick = onDismiss) { Text("Later") }
+            }
+        }
+    )
+}

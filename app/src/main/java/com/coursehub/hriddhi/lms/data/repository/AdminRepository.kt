@@ -1,0 +1,199 @@
+package com.coursehub.hriddhi.lms.data.repository
+
+import android.content.Context
+import android.net.Uri
+import com.coursehub.hriddhi.lms.core.network.CourseHubApi
+import com.coursehub.hriddhi.lms.data.model.*
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class AdminRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val api: CourseHubApi
+) {
+    suspend fun getStudents(): Result<List<AdminStudentDto>> = runCatching {
+        api.getAdminStudents().students
+    }
+
+    suspend fun createStudent(fullName: String, email: String, tempPassword: String, phone: String?): Result<Unit> =
+        runCatching {
+            api.performStudentAction(
+                AdminStudentActionRequest(
+                    action = "create",
+                    fullName = fullName.trim(),
+                    email = email.trim().lowercase(),
+                    tempPassword = tempPassword,
+                    phone = phone?.trim()?.ifBlank { null }
+                )
+            )
+        }
+
+    suspend fun setStudentSuspended(userId: String, suspend: Boolean, reason: String? = null): Result<Unit> =
+        runCatching {
+            api.performStudentAction(
+                AdminStudentActionRequest(
+                    action = if (suspend) "suspend" else "activate",
+                    userId = userId,
+                    reason = reason
+                )
+            )
+        }
+
+    suspend fun resetStudentPassword(userId: String, tempPassword: String): Result<Unit> = runCatching {
+        api.performStudentAction(
+            AdminStudentActionRequest(
+                action = "reset_password",
+                userId = userId,
+                tempPassword = tempPassword,
+                forceChange = true
+            )
+        )
+    }
+
+    suspend fun terminateUserSessions(userId: String): Result<Unit> = runCatching {
+        api.performStudentAction(AdminStudentActionRequest(action = "terminate_sessions", userId = userId))
+    }
+
+    suspend fun deleteStudent(userId: String): Result<Unit> = runCatching {
+        api.performStudentAction(AdminStudentActionRequest(action = "delete", userId = userId))
+    }
+
+    suspend fun getCoursesBundle(): Result<AdminCoursesResponse> = runCatching {
+        api.getAdminCourses()
+    }
+
+    suspend fun saveCourse(
+        title: String,
+        subtitle: String,
+        description: String,
+        price: Double,
+        instructorName: String,
+        level: String
+    ): Result<Unit> = runCatching {
+        api.performCourseAction(
+            AdminCourseActionRequest(
+                entity = "course",
+                title = title.trim(),
+                subtitle = subtitle.trim().ifBlank { null },
+                description = description.trim(),
+                price = price,
+                instructor_name = instructorName.trim().ifBlank { "Course Hub Faculty" },
+                level = level,
+                publication_status = "published"
+            )
+        )
+    }
+
+    suspend fun createModule(courseId: String, title: String, sortOrder: Int): Result<Unit> = runCatching {
+        api.performCourseAction(
+            AdminCourseActionRequest(
+                entity = "module",
+                course_id = courseId,
+                title = title.trim(),
+                sort_order = sortOrder
+            )
+        )
+    }
+
+    suspend fun createLesson(
+        courseId: String,
+        moduleId: String,
+        title: String,
+        youtubeUrl: String,
+        isPreview: Boolean
+    ): Result<Unit> = runCatching {
+        api.performCourseAction(
+            AdminCourseActionRequest(
+                entity = "lesson",
+                course_id = courseId,
+                module_id = moduleId,
+                title = title.trim(),
+                youtube_url = youtubeUrl.trim(),
+                is_preview = isPreview,
+                is_published = true
+            )
+        )
+    }
+
+    suspend fun toggleLessonLock(lessonId: String, locked: Boolean): Result<Unit> = runCatching {
+        api.performCourseAction(
+            AdminCourseActionRequest(
+                entity = "toggle_lesson_lock",
+                lesson_id = lessonId,
+                is_locked = locked
+            )
+        )
+    }
+
+    suspend fun deleteCourse(courseId: String): Result<Unit> = runCatching {
+        api.performCourseAction(AdminCourseActionRequest(entity = "delete_course", id = courseId))
+    }
+
+    suspend fun getEnrollments(): Result<List<EnrollmentDto>> = runCatching {
+        api.getAdminEnrollments().enrollments
+    }
+
+    suspend fun saveEnrollment(req: AdminEnrollmentRequest): Result<Unit> = runCatching {
+        api.saveEnrollment(req)
+    }
+
+    suspend fun getDocuments(): Result<List<DocumentDto>> = runCatching {
+        api.getAdminDocuments().documents
+    }
+
+    suspend fun uploadDocument(
+        uri: Uri,
+        fileName: String,
+        courseId: String,
+        title: String,
+        category: String,
+        allowDownload: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri) ?: "application/pdf"
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Unable to read selected document.")
+            val filePart = MultipartBody.Part.createFormData(
+                "file",
+                fileName,
+                bytes.toRequestBody(mime.toMediaTypeOrNull())
+            )
+            api.uploadAdminDocument(
+                file = filePart,
+                courseId = courseId.toRequestBody("text/plain".toMediaTypeOrNull()),
+                title = title.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                category = category.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                allowDownload = allowDownload.toString().toRequestBody("text/plain".toMediaTypeOrNull())
+            )
+        }
+    }
+
+    suspend fun deleteDocument(docId: String): Result<Unit> = runCatching {
+        api.deleteAdminDocument(DeleteDocumentRequest(docId))
+    }
+
+    suspend fun publishAnnouncement(title: String, content: String, targetScope: String, courseId: String?): Result<Int> =
+        runCatching {
+            api.publishAnnouncement(AdminAnnouncementRequest(title, content, targetScope, courseId)).notifiedCount
+        }
+
+    suspend fun getAuditLogs(): Result<AdminAuditLogsResponse> = runCatching {
+        api.getAuditLogs()
+    }
+
+    suspend fun updatePlatformSettings(settings: PlatformSettingsDto): Result<PlatformSettingsDto> = runCatching {
+        api.updatePlatformSettings(settings).settings
+    }
+
+    suspend fun updateUserRole(userId: String, role: String, mode: String): Result<Unit> = runCatching {
+        api.updateUserRole(AdminRoleRequest(userId, role, mode))
+    }
+}

@@ -1,0 +1,91 @@
+package com.coursehub.hriddhi.lms.core.network
+
+import com.coursehub.hriddhi.lms.data.model.*
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
+import retrofit2.http.*
+
+interface CourseHubApi {
+
+    @GET("api/documents/{docId}/access")
+    suspend fun getDocumentSignedAccess(@Path("docId") docId: String): DocumentAccessResponse
+
+    @GET("api/chat/messages")
+    suspend fun getChatMessages(
+        @Query("conversationId") conversationId: String,
+        @Query("before") before: String? = null,
+        @Query("limit") limit: Int = 50
+    ): ChatMessagesResponse
+
+    @POST("api/chat/messages")
+    suspend fun sendChatMessage(@Body body: SendMessageRequest): SendMessageResponse
+
+    @Multipart
+    @POST("api/chat/upload")
+    suspend fun uploadChatAttachment(
+        @Part file: MultipartBody.Part,
+        @Part("conversationId") conversationId: RequestBody
+    ): UploadPathResponse
+
+    @POST("api/progress")
+    suspend fun syncLessonProgress(@Body body: ProgressRequest): ProgressResponse
+
+    @PUT("api/progress")
+    suspend fun saveStudentNote(@Body body: SaveNoteRequest): SaveNoteResponse
+
+    @POST("api/security/event")
+    suspend fun logSecurityEvent(@Body body: SecurityEventRequest): OkResponse
+
+    @POST("api/notifications/device-token")
+    suspend fun registerDeviceToken(@Body body: DeviceTokenRequest): OkResponse
+
+    @HTTP(method = "DELETE", path = "api/notifications/device-token", hasBody = true)
+    suspend fun removeDeviceToken(@Body body: DeviceTokenRequest): OkResponse
+
+    // Admin & Super Admin endpoints (server-side role & permission enforced)
+    @GET("api/admin/students")
+    suspend fun getAdminStudents(): AdminStudentsResponse
+
+    @POST("api/admin/students")
+    suspend fun performStudentAction(@Body body: AdminStudentActionRequest): OkResponse
+
+    @GET("api/admin/courses")
+    suspend fun getAdminCourses(): AdminCoursesResponse
+
+    @POST("api/admin/courses")
+    suspend fun performCourseAction(@Body body: AdminCourseActionRequest): OkResponse
+
+    @GET("api/admin/enrollments")
+    suspend fun getAdminEnrollments(): AdminEnrollmentsResponse
+
+    @POST("api/admin/enrollments")
+    suspend fun saveEnrollment(@Body body: AdminEnrollmentRequest): OkResponse
+
+    @GET("api/admin/documents")
+    suspend fun getAdminDocuments(): AdminDocumentsResponse
+
+    @Multipart
+    @POST("api/admin/documents")
+    suspend fun uploadAdminDocument(
+        @Part file: MultipartBody.Part,
+        @Part("courseId") courseId: RequestBody,
+        @Part("title") title: RequestBody,
+        @Part("category") category: RequestBody,
+        @Part("allowDownload") allowDownload: RequestBody
+    ): OkResponse
+
+    @HTTP(method = "DELETE", path = "api/admin/documents", hasBody = true)
+    suspend fun deleteAdminDocument(@Body body: DeleteDocumentRequest): OkResponse
+
+    @POST("api/admin/announcements")
+    suspend fun publishAnnouncement(@Body body: AdminAnnouncementRequest): AdminAnnouncementResponse
+
+    @GET("api/admin/audit-logs")
+    suspend fun getAuditLogs(): AdminAuditLogsResponse
+
+    @POST("api/admin/settings")
+    suspend fun updatePlatformSettings(@Body body: PlatformSettingsDto): AdminSettingsResponse
+
+    @POST("api/admin/roles")
+    suspend fun updateUserRole(@Body body: AdminRoleRequest): OkResponse
+}

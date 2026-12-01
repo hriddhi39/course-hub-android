@@ -1,0 +1,388 @@
+package com.coursehub.hriddhi.lms.data.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+@Serializable
+data class ProfileDto(
+    val id: String,
+    @SerialName("full_name") val fullName: String = "",
+    val email: String = "",
+    val phone: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val bio: String? = null,
+    val status: String = "active",
+    @SerialName("must_change_password") val mustChangePassword: Boolean = false,
+    @SerialName("suspended_reason") val suspendedReason: String? = null,
+    @SerialName("suspended_at") val suspendedAt: String? = null,
+    @SerialName("last_login_at") val lastLoginAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class UserRoleDto(
+    @SerialName("user_id") val userId: String = "",
+    val role: String = "student"
+)
+
+@Serializable
+data class CourseCategoryDto(
+    val id: String,
+    val name: String,
+    val slug: String,
+    val description: String? = null,
+    val icon: String = "BookOpen",
+    @SerialName("sort_order") val sortOrder: Int = 0
+)
+
+@Serializable
+data class CourseDto(
+    val id: String,
+    val slug: String,
+    val title: String,
+    val subtitle: String? = null,
+    val description: String = "",
+    @SerialName("thumbnail_url") val thumbnailUrl: String? = null,
+    @SerialName("cover_image_url") val coverImageUrl: String? = null,
+    val price: Double = 0.0,
+    @SerialName("discounted_price") val discountedPrice: Double? = null,
+    val currency: String = "BDT",
+    @SerialName("category_id") val categoryId: String? = null,
+    @SerialName("instructor_name") val instructorName: String = "Course Hub Faculty",
+    @SerialName("instructor_bio") val instructorBio: String? = null,
+    val level: String = "beginner",
+    val language: String = "English / Bangla",
+    @SerialName("duration_label") val durationLabel: String = "Self-paced",
+    @SerialName("learning_objectives") val learningObjectives: List<String> = emptyList(),
+    val prerequisites: List<String> = emptyList(),
+    val benefits: List<String> = emptyList(),
+    val visibility: String = "public",
+    @SerialName("publication_status") val publicationStatus: String = "published",
+    @SerialName("enrollment_available") val enrollmentAvailable: Boolean = true,
+    @SerialName("is_featured") val isFeatured: Boolean = false,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class CourseModuleDto(
+    val id: String,
+    @SerialName("course_id") val courseId: String,
+    val title: String,
+    val description: String? = null,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("is_locked") val isLocked: Boolean = false
+)
+
+@Serializable
+data class LessonDto(
+    val id: String,
+    @SerialName("course_id") val courseId: String,
+    @SerialName("module_id") val moduleId: String,
+    @SerialName("chapter_id") val chapterId: String? = null,
+    val title: String,
+    val description: String? = null,
+    @SerialName("youtube_url") val youtubeUrl: String? = null,
+    @SerialName("youtube_video_id") val youtubeVideoId: String? = null,
+    @SerialName("duration_seconds") val durationSeconds: Int = 0,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("is_preview") val isPreview: Boolean = false,
+    @SerialName("is_locked") val isLocked: Boolean = false,
+    @SerialName("is_published") val isPublished: Boolean = true
+)
+
+@Serializable
+data class DocumentDto(
+    val id: String,
+    @SerialName("course_id") val courseId: String,
+    @SerialName("lesson_id") val lessonId: String? = null,
+    val title: String,
+    val description: String? = null,
+    val category: String = "Lecture Notes",
+    @SerialName("file_type") val fileType: String = "pdf",
+    @SerialName("storage_path") val storagePath: String = "",
+    @SerialName("file_size_bytes") val fileSizeBytes: Long = 0L,
+    @SerialName("allow_download") val allowDownload: Boolean = false,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class EnrollmentDto(
+    val id: String,
+    @SerialName("user_id") val userId: String,
+    @SerialName("course_id") val courseId: String,
+    val status: String = "pending",
+    @SerialName("is_free_grant") val isFreeGrant: Boolean = false,
+    @SerialName("amount_recorded") val amountRecorded: Double = 0.0,
+    @SerialName("verification_notes") val verificationNotes: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+    val profiles: ProfileMiniDto? = null,
+    val courses: CourseMiniDto? = null
+)
+
+@Serializable
+data class ProfileMiniDto(
+    val id: String,
+    @SerialName("full_name") val fullName: String = "",
+    val email: String = "",
+    val status: String = "active"
+)
+
+@Serializable
+data class CourseMiniDto(
+    val id: String,
+    val title: String = "",
+    val slug: String = "",
+    @SerialName("thumbnail_url") val thumbnailUrl: String? = null,
+    val price: Double = 0.0,
+    val currency: String = "BDT"
+)
+
+@Serializable
+data class LessonProgressDto(
+    val id: String = "",
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("course_id") val courseId: String = "",
+    @SerialName("lesson_id") val lessonId: String = "",
+    @SerialName("last_position_seconds") val lastPositionSeconds: Int = 0,
+    @SerialName("watched_seconds") val watchedSeconds: Int = 0,
+    @SerialName("is_completed") val isCompleted: Boolean = false,
+    @SerialName("completed_at") val completedAt: String? = null,
+    @SerialName("last_accessed_at") val lastAccessedAt: String = ""
+)
+
+@Serializable
+data class CourseProgressDto(
+    val id: String = "",
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("course_id") val courseId: String = "",
+    @SerialName("completed_lessons") val completedLessons: Int = 0,
+    @SerialName("total_lessons") val totalLessons: Int = 0,
+    @SerialName("progress_percent") val progressPercent: Double = 0.0,
+    @SerialName("total_watch_seconds") val totalWatchSeconds: Int = 0,
+    @SerialName("last_lesson_id") val lastLessonId: String? = null,
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class StudentNoteDto(
+    val id: String = "",
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("course_id") val courseId: String = "",
+    @SerialName("lesson_id") val lessonId: String = "",
+    val content: String = "",
+    @SerialName("timestamp_seconds") val timestampSeconds: Int = 0,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class DirectConversationDto(
+    val id: String,
+    @SerialName("student_id") val studentId: String,
+    val subject: String = "General & Enrollment Support",
+    @SerialName("last_message_preview") val lastMessagePreview: String? = null,
+    @SerialName("last_message_at") val lastMessageAt: String = "",
+    @SerialName("unread_by_admin") val unreadByAdmin: Int = 0,
+    @SerialName("unread_by_student") val unreadByStudent: Int = 0,
+    val profiles: ProfileMiniDto? = null
+)
+
+@Serializable
+data class DirectMessageDto(
+    val id: String,
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("sender_id") val senderId: String,
+    @SerialName("sender_role") val senderRole: String,
+    val body: String? = null,
+    @SerialName("attachment_path") val attachmentPath: String? = null,
+    @SerialName("attachment_mime") val attachmentMime: String? = null,
+    @SerialName("signed_attachment_url") val signedAttachmentUrl: String? = null,
+    @SerialName("is_read") val isRead: Boolean = false,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class NotificationDto(
+    val id: String,
+    @SerialName("user_id") val userId: String,
+    val type: String = "info",
+    val title: String,
+    val message: String,
+    @SerialName("link_url") val linkUrl: String? = null,
+    @SerialName("is_read") val isRead: Boolean = false,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class AnnouncementDto(
+    val id: String,
+    val title: String,
+    val content: String,
+    @SerialName("target_scope") val targetScope: String = "all",
+    @SerialName("course_id") val courseId: String? = null,
+    @SerialName("is_pinned") val isPinned: Boolean = false,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class FeatureTogglesDto(
+    @SerialName("direct_chat") val directChat: Boolean = true,
+    @SerialName("chat_image_sharing") val chatImageSharing: Boolean = true,
+    @SerialName("student_notes") val studentNotes: Boolean = true,
+    @SerialName("lesson_bookmarks") val lessonBookmarks: Boolean = true,
+    @SerialName("course_reviews") val courseReviews: Boolean = true,
+    val certificates: Boolean = true,
+    @SerialName("dynamic_watermark") val dynamicWatermark: Boolean = true
+)
+
+@Serializable
+data class PlatformSettingsDto(
+    val id: Int = 1,
+    @SerialName("brand_name") val brandName: String = "Course Hub",
+    @SerialName("brand_tagline") val brandTagline: String = "Premium Glassmorphism Interactive Learning Platform",
+    @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("contact_email") val contactEmail: String = "accccssss09@gmail.com",
+    @SerialName("contact_phone") val contactPhone: String? = null,
+    @SerialName("whatsapp_number") val whatsappNumber: String? = null,
+    @SerialName("enroll_instructions") val enrollInstructions: String = "",
+    @SerialName("default_theme") val defaultTheme: String = "dark",
+    @SerialName("registration_enabled") val registrationEnabled: Boolean = true,
+    @SerialName("maintenance_mode") val maintenanceMode: Boolean = false,
+    @SerialName("maintenance_message") val maintenanceMessage: String = "Course Hub is undergoing scheduled maintenance.",
+    @SerialName("announcement_banner") val announcementBanner: String? = null,
+    @SerialName("feature_toggles") val featureToggles: FeatureTogglesDto = FeatureTogglesDto()
+)
+
+@Serializable
+data class AdminStudentDto(
+    val id: String,
+    @SerialName("full_name") val fullName: String = "",
+    val email: String = "",
+    val phone: String? = null,
+    val status: String = "active",
+    @SerialName("must_change_password") val mustChangePassword: Boolean = false,
+    @SerialName("suspended_reason") val suspendedReason: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    val roles: List<String> = listOf("student"),
+    val activeCoursesCount: Int = 0
+)
+
+@Serializable
+data class AdminAuditLogDto(
+    val id: String,
+    @SerialName("actor_id") val actorId: String? = null,
+    @SerialName("actor_email") val actorEmail: String? = null,
+    val action: String = "",
+    @SerialName("target_type") val targetType: String = "",
+    @SerialName("target_id") val targetId: String? = null,
+    val result: String = "success",
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class SecurityEventDto(
+    val id: String,
+    @SerialName("user_id") val userId: String? = null,
+    @SerialName("event_type") val eventType: String = "",
+    val severity: String = "medium",
+    val details: JsonObject? = null,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+// API Request / Response Wrappers
+@Serializable data class OkResponse(val ok: Boolean = true, val error: String? = null)
+@Serializable data class DocumentAccessResponse(val signedUrl: String, val allowDownload: Boolean = false, val fileType: String = "pdf")
+@Serializable data class ChatMessagesResponse(val messages: List<DirectMessageDto> = emptyList(), val hasMore: Boolean = false, val oldestTimestamp: String? = null)
+@Serializable data class SendMessageRequest(val conversationId: String, val body: String? = null, val attachmentPath: String? = null, val attachmentMime: String? = null)
+@Serializable data class SendMessageResponse(val message: DirectMessageDto)
+@Serializable data class UploadPathResponse(val path: String)
+@Serializable data class ProgressRequest(val courseId: String, val lessonId: String, val lastPositionSeconds: Int, val isCompleted: Boolean)
+@Serializable data class ProgressResponse(val progress: LessonProgressDto? = null, val progressPercent: Int = 0)
+@Serializable data class SaveNoteRequest(val courseId: String, val lessonId: String, val noteContent: String, val timestampSeconds: Int)
+@Serializable data class SaveNoteResponse(val note: StudentNoteDto)
+@Serializable data class SecurityEventRequest(val eventType: String, val details: Map<String, String> = emptyMap())
+@Serializable data class DeviceTokenRequest(val token: String, val platform: String = "android", val deviceLabel: String? = null, val appVersion: String? = null)
+@Serializable data class AdminStudentsResponse(val students: List<AdminStudentDto> = emptyList())
+@Serializable data class AdminCoursesResponse(val courses: List<CourseDto> = emptyList(), val modules: List<CourseModuleDto> = emptyList(), val lessons: List<LessonDto> = emptyList(), val categories: List<CourseCategoryDto> = emptyList())
+@Serializable data class AdminEnrollmentsResponse(val enrollments: List<EnrollmentDto> = emptyList())
+@Serializable data class AdminDocumentsResponse(val documents: List<DocumentDto> = emptyList())
+@Serializable data class AdminAuditLogsResponse(val logs: List<AdminAuditLogDto> = emptyList(), val securityEvents: List<SecurityEventDto> = emptyList())
+@Serializable data class AdminSettingsResponse(val settings: PlatformSettingsDto)
+@Serializable data class AdminAnnouncementResponse(val announcement: AnnouncementDto? = null, val notifiedCount: Int = 0)
+@Serializable data class AdminRoleRequest(val userId: String, val role: String, val mode: String = "add")
+@Serializable data class AdminAnnouncementRequest(val title: String, val content: String, val targetScope: String = "all", val courseId: String? = null)
+@Serializable data class AdminEnrollmentRequest(
+    val userId: String,
+    val courseId: String,
+    val status: String = "active",
+    val isFreeGrant: Boolean = false,
+    val amountRecorded: Double = 0.0,
+    val expiresAt: String? = null,
+    val verificationNotes: String = ""
+)
+@Serializable data class AdminStudentActionRequest(
+    val action: String,
+    val userId: String? = null,
+    val fullName: String? = null,
+    val email: String? = null,
+    val tempPassword: String? = null,
+    val phone: String? = null,
+    val reason: String? = null,
+    val forceChange: Boolean = true
+)
+@Serializable data class AdminCourseActionRequest(
+    val entity: String,
+    val id: String? = null,
+    val title: String? = null,
+    val subtitle: String? = null,
+    val description: String? = null,
+    val price: Double? = null,
+    val discounted_price: Double? = null,
+    val currency: String? = null,
+    val instructor_name: String? = null,
+    val level: String? = null,
+    val publication_status: String? = null,
+    val course_id: String? = null,
+    val module_id: String? = null,
+    val lesson_id: String? = null,
+    val youtube_url: String? = null,
+    val duration_seconds: Int? = null,
+    val sort_order: Int? = null,
+    val is_preview: Boolean? = null,
+    val is_locked: Boolean? = null,
+    val is_published: Boolean? = null
+)
+@Serializable data class DeleteDocumentRequest(val id: String)
+
+enum class AppRole(val wire: String) {
+    SUPER_ADMIN("super_admin"),
+    ADMIN("admin"),
+    COURSE_MANAGER("course_manager"),
+    MODERATOR("moderator"),
+    SUPPORT_STAFF("support_staff"),
+    STUDENT("student");
+
+    companion object {
+        val ADMIN_SET = setOf(SUPER_ADMIN, ADMIN, COURSE_MANAGER, MODERATOR, SUPPORT_STAFF)
+        fun fromWire(value: String): AppRole = entries.firstOrNull { it.wire == value } ?: STUDENT
+    }
+}
+
+data class UserSessionState(
+    val userId: String,
+    val profile: ProfileDto,
+    val roles: Set<AppRole>,
+    val settings: PlatformSettingsDto
+) {
+    val isSuperAdmin: Boolean get() = AppRole.SUPER_ADMIN in roles
+    val isAdmin: Boolean get() = roles.any { it in AppRole.ADMIN_SET }
+    val isSuspended: Boolean get() = profile.status == "suspended" && !isSuperAdmin
+    val requiresPasswordChange: Boolean get() = profile.mustChangePassword
+    val isInMaintenance: Boolean get() = settings.maintenanceMode && !isAdmin
+}
