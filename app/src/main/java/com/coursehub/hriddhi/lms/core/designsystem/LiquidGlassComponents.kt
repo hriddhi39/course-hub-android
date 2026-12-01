@@ -22,9 +22,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -45,16 +42,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -65,71 +63,94 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * GPU-friendly Ambient Liquid Indigo-Aurora Background matching the Course Hub Web identity.
+ * Isolated GPU-only Ambient Liquid Aura layer.
+ * Reading the animation value strictly inside drawBehind ensures ZERO recomposition
+ * of child screens — delivering true 60-120 FPS butter-smooth scrolling & swiping.
  */
+@Composable
+private fun AmbientLiquidAuraLayer() {
+    val glass = LocalGlassColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val transition = rememberInfiniteTransition(label = "liquidAura")
+    val driftState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "auraDrift"
+    )
+
+    Spacer(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val t = if (reducedMotion) 0.35f else driftState.value
+                val w = size.width
+                val h = size.height
+
+                // Top-left Sapphire-Aqua liquid orb
+                val topCenter = Offset(w * (0.14f + 0.14f * t), h * (0.10f + 0.08f * (1f - t)))
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glass.aura1, glass.aura2, Color.Transparent),
+                        center = topCenter,
+                        radius = w * 0.95f
+                    ),
+                    center = topCenter,
+                    radius = w * 0.95f
+                )
+
+                // Mid-right Violet-Indigo liquid orb
+                val midCenter = Offset(w * (0.88f - 0.16f * t), h * (0.48f + 0.10f * t))
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glass.aura3, glass.aura1.copy(alpha = 0.16f), Color.Transparent),
+                        center = midCenter,
+                        radius = w * 0.85f
+                    ),
+                    center = midCenter,
+                    radius = w * 0.85f
+                )
+
+                // Bottom-left Mint-Cyan liquid orb
+                val bottomCenter = Offset(w * (0.24f + 0.22f * t), h * (0.86f - 0.08f * t))
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glass.aura4, glass.aura2.copy(alpha = 0.14f), Color.Transparent),
+                        center = bottomCenter,
+                        radius = w * 0.88f
+                    ),
+                    center = bottomCenter,
+                    radius = w * 0.88f
+                )
+            }
+    )
+}
+
 @Composable
 fun LiquidAmbientBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
     val glass = LocalGlassColors.current
-    val reducedMotion = LocalReducedMotion.current
-    val transition = rememberInfiniteTransition(label = "liquidAura")
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 15000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "auraDrift"
-    )
-    val t = if (reducedMotion) 0.35f else drift
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(glass.baseBg)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-
-            val topCenter = Offset(
-                x = w * (0.16f + 0.12f * t),
-                y = h * (0.10f + 0.08f * (1f - t))
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glass.aura1, glass.aura2, Color.Transparent),
-                    center = topCenter,
-                    radius = w * 0.92f
-                ),
-                center = topCenter,
-                radius = w * 0.92f
-            )
-
-            val bottomCenter = Offset(
-                x = w * (0.85f - 0.14f * t),
-                y = h * (0.82f - 0.10f * t)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glass.aura3, glass.aura4, Color.Transparent),
-                    center = bottomCenter,
-                    radius = w * 0.92f
-                ),
-                center = bottomCenter,
-                radius = w * 0.92f
-            )
-        }
+        AmbientLiquidAuraLayer()
         content()
     }
 }
 
 /**
- * Bespoke Liquid Glass Card with subtle touch-follow radial RGB/specular sheen,
- * crisp 1dp top-to-bottom specular border, and smooth spring press feedback.
+ * True Multi-Layer Liquid Water-Glass Card:
+ * - Translucent frosted glass body that lets ambient liquid light shine through
+ * - Top-edge refractive specular gloss arc
+ * - Luminous 1dp glass rim gradient
+ * - GPU-only graphicsLayer spring press (ZERO scroll interference or layout thrashing)
  */
 @Composable
 fun LiquidGlassCard(
@@ -143,71 +164,64 @@ fun LiquidGlassCard(
     val reducedMotion = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
     val shape: Shape = RoundedCornerShape(cornerRadius)
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    var touchSpot by remember { mutableStateOf<Offset?>(null) }
 
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null && !reducedMotion) 0.98f else 1f,
+    val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
+    val isPressed = interactionSource?.collectIsPressedAsState()?.value ?: false
+    val scaleState = animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) 0.975f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "glassCardScale"
     )
 
-    val cardBrush = remember(glass) {
-        Brush.linearGradient(
-            colors = listOf(
-                glass.cardGradientStart,
-                glass.cardGradientMid,
-                glass.cardGradientEnd
-            )
-        )
-    }
     val borderBrush = remember(glass) {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(
                 glass.specularHighlight,
                 glass.glassBorder,
-                glass.glassBorder.copy(alpha = glass.glassBorder.alpha * 0.45f)
+                CourseHubPalette.AuroraAqua.copy(alpha = if (glass.isDark) 0.28f else 0.18f),
+                glass.glassBorder.copy(alpha = 0.18f)
             )
         )
     }
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                if (onClick != null) {
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
+                }
+            }
             .clip(shape)
-            .background(cardBrush, shape)
-            .drawWithContent {
-                drawContent()
-                val spot = touchSpot
-                if (spot != null && !reducedMotion) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                CourseHubPalette.AuroraAqua.copy(alpha = 0.22f),
-                                CourseHubPalette.AuroraViolet.copy(alpha = 0.12f),
-                                Color.Transparent
-                            ),
-                            center = spot,
-                            radius = size.maxDimension * 0.55f
-                        ),
-                        center = spot,
-                        radius = size.maxDimension * 0.55f
+            .drawWithCache {
+                val r = cornerRadius.toPx()
+                val bodyBrush = Brush.linearGradient(
+                    colors = listOf(
+                        glass.cardGradientStart,
+                        glass.cardGradientMid,
+                        glass.cardGradientEnd
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, size.height)
+                )
+                val glossBrush = Brush.verticalGradient(
+                    colors = listOf(glass.topGloss, Color.Transparent),
+                    startY = 0f,
+                    endY = size.height * 0.42f
+                )
+                onDrawBehind {
+                    drawRoundRect(brush = bodyBrush, cornerRadius = CornerRadius(r, r))
+                    drawRoundRect(
+                        brush = glossBrush,
+                        size = Size(size.width, size.height * 0.42f),
+                        cornerRadius = CornerRadius(r, r)
                     )
                 }
             }
             .border(1.dp, borderBrush, shape)
-            .pointerInput(reducedMotion) {
-                if (reducedMotion) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    touchSpot = down.position
-                    waitForUpOrCancellation()
-                    touchSpot = null
-                }
-            }
             .then(
-                if (onClick != null) {
+                if (onClick != null && interactionSource != null) {
                     Modifier.clickable(
                         interactionSource = interactionSource,
                         indication = null
@@ -222,9 +236,6 @@ fun LiquidGlassCard(
     )
 }
 
-/**
- * Refined 4-color Prismatic Spinning Avatar Ring matching the website header.
- */
 @Composable
 fun PrismaticAvatarRing(
     initials: String,
@@ -234,7 +245,7 @@ fun PrismaticAvatarRing(
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
     val transition = rememberInfiniteTransition(label = "prismRing")
-    val angle by transition.animateFloat(
+    val angleState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -260,7 +271,7 @@ fun PrismaticAvatarRing(
             .size(size)
             .clip(CircleShape)
             .drawBehind {
-                rotate(if (reducedMotion) 25f else angle) {
+                rotate(if (reducedMotion) 25f else angleState.value) {
                     drawCircle(brush = Brush.sweepGradient(sweepColors))
                 }
             }
@@ -280,9 +291,6 @@ fun PrismaticAvatarRing(
     }
 }
 
-/**
- * Signature Luminous Pearl-White Primary CTA matching the Course Hub Web Login & Dashboard buttons.
- */
 @Composable
 fun PearlPrimaryButton(
     text: String,
@@ -296,7 +304,7 @@ fun PearlPrimaryButton(
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled && !reducedMotion) 0.97f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "pearlScale"
@@ -305,7 +313,10 @@ fun PearlPrimaryButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scaleState.value
+                scaleY = scaleState.value
+            }
             .height(52.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(
@@ -362,9 +373,6 @@ fun PearlPrimaryButton(
     }
 }
 
-/**
- * Refined Aurora Pill Button for secondary/accent actions (like + Grant Manual Enrollment).
- */
 @Composable
 fun PrismaticPillButton(
     text: String,
@@ -378,7 +386,7 @@ fun PrismaticPillButton(
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled && !reducedMotion) 0.96f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "pillScale"
@@ -397,14 +405,17 @@ fun PrismaticPillButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scaleState.value
+                scaleY = scaleState.value
+            }
             .height(50.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(
                 brush = gradient,
                 alpha = if (enabled) 1f else 0.45f
             )
-            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(999.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
             .clickable(
                 enabled = enabled && !loading,
                 interactionSource = interactionSource,
@@ -448,9 +459,6 @@ fun PrismaticPillButton(
     }
 }
 
-/**
- * High-contrast Liquid Glass TextField with IME KeyboardOptions & Actions support.
- */
 @Composable
 fun GlassTextField(
     value: String,
@@ -504,7 +512,7 @@ fun GlassTextField(
             unfocusedTextColor = glass.textPrimary,
             cursorColor = CourseHubPalette.AuroraAqua,
             focusedContainerColor = glass.elevatedSurface,
-            unfocusedContainerColor = glass.elevatedSurface.copy(alpha = 0.72f),
+            unfocusedContainerColor = glass.elevatedSurface.copy(alpha = 0.65f),
             focusedBorderColor = CourseHubPalette.AuroraAqua,
             unfocusedBorderColor = glass.glassBorder
         ),
@@ -512,9 +520,6 @@ fun GlassTextField(
     )
 }
 
-/**
- * Clean Glass Dropdown Selector (eliminates manual UUID typing in Admin forms).
- */
 @Composable
 fun <T> GlassDropdownSelector(
     label: String,
@@ -534,7 +539,7 @@ fun <T> GlassDropdownSelector(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(glass.elevatedSurface.copy(alpha = 0.8f))
+                .background(glass.elevatedSurface.copy(alpha = 0.72f))
                 .border(1.dp, glass.glassBorder, RoundedCornerShape(18.dp))
                 .clickable { expanded = true }
                 .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -587,7 +592,7 @@ fun GlassBadge(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(color.copy(alpha = 0.16f))
-            .border(1.dp, color.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
@@ -609,7 +614,7 @@ fun GlassShimmerSkeleton(
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
     val transition = rememberInfiniteTransition(label = "shimmer")
-    val shift by transition.animateFloat(
+    val shiftState = transition.animateFloat(
         initialValue = -300f,
         targetValue = 900f,
         animationSpec = infiniteRepeatable(
@@ -618,22 +623,25 @@ fun GlassShimmerSkeleton(
         label = "shimmerShift"
     )
     val base = if (glass.isDark) Color.White.copy(alpha = 0.06f) else Color(0x180F172A)
-    val highlight = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color(0x30FFFFFF)
-    val brush = if (reducedMotion) {
-        Brush.linearGradient(listOf(base, base))
-    } else {
-        Brush.linearGradient(
-            colors = listOf(base, highlight, base),
-            start = Offset(shift, 0f),
-            end = Offset(shift + 320f, 180f)
-        )
-    }
+    val highlight = if (glass.isDark) Color.White.copy(alpha = 0.15f) else Color(0x30FFFFFF)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
             .clip(RoundedCornerShape(cornerRadius))
-            .background(brush)
+            .drawBehind {
+                val brush = if (reducedMotion) {
+                    Brush.linearGradient(listOf(base, base))
+                } else {
+                    val shift = shiftState.value
+                    Brush.linearGradient(
+                        colors = listOf(base, highlight, base),
+                        start = Offset(shift, 0f),
+                        end = Offset(shift + 320f, 180f)
+                    )
+                }
+                drawRect(brush)
+            }
             .border(1.dp, glass.glassBorder, RoundedCornerShape(cornerRadius))
     )
 }
@@ -657,7 +665,7 @@ fun DynamicGlassToast(
             modifier = Modifier
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(LocalGlassColors.current.baseBg.copy(alpha = 0.94f))
+                .background(LocalGlassColors.current.baseBg.copy(alpha = 0.92f))
                 .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                 .clickable { onDismiss() }
                 .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -732,21 +740,34 @@ data class GlassNavItem(
     val badgeCount: Int = 0
 )
 
+/**
+ * Floating Liquid Glass Pill Bottom Navigation with frosted refractive rim.
+ * Syncs seamlessly with HorizontalPager swipe gestures and tap navigation.
+ */
 @Composable
 fun GlassFloatingNavBar(
     items: List<GlassNavItem>,
-    currentRoute: String?,
-    onSelect: (GlassNavItem) -> Unit,
+    selectedIndex: Int,
+    onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassColors.current
     val haptic = LocalHapticFeedback.current
 
+    val navBgBrush = remember(glass) {
+        Brush.verticalGradient(
+            colors = listOf(
+                if (glass.isDark) Color(0x99162246) else Color(0xD9FFFFFF),
+                if (glass.isDark) Color(0xCC0A1128) else Color(0xCCEDF4FF)
+            )
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -755,18 +776,29 @@ fun GlassFloatingNavBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(30.dp))
-                .background(glass.elevatedSurface)
-                .border(1.dp, glass.specularHighlight.copy(alpha = 0.45f), RoundedCornerShape(30.dp))
+                .background(navBgBrush)
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(
+                            glass.specularHighlight,
+                            glass.glassBorder
+                        )
+                    ),
+                    RoundedCornerShape(30.dp)
+                )
                 .padding(horizontal = 6.dp, vertical = 7.dp)
         ) {
-            items.forEach { item ->
-                val selected = currentRoute == item.route
+            items.forEachIndexed { index, item ->
+                val selected = index == selectedIndex
                 val pillBg by animateColorAsState(
-                    targetValue = if (selected) CourseHubPalette.AuroraIndigo.copy(alpha = 0.36f) else Color.Transparent,
+                    targetValue = if (selected) CourseHubPalette.AuroraIndigo.copy(alpha = 0.42f) else Color.Transparent,
+                    animationSpec = tween(220),
                     label = "navPillBg"
                 )
                 val iconTint by animateColorAsState(
                     targetValue = if (selected) CourseHubPalette.AuroraAqua else glass.textSecondary,
+                    animationSpec = tween(220),
                     label = "navTint"
                 )
 
@@ -779,14 +811,14 @@ fun GlassFloatingNavBar(
                         .then(
                             if (selected) Modifier.border(
                                 1.dp,
-                                CourseHubPalette.AuroraAqua.copy(alpha = 0.45f),
+                                CourseHubPalette.AuroraAqua.copy(alpha = 0.55f),
                                 RoundedCornerShape(22.dp)
                             ) else Modifier
                         )
                         .clickable {
                             if (!selected) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(item)
+                                onSelectIndex(index)
                             }
                         }
                         .padding(vertical = 8.dp, horizontal = 4.dp)

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.coursehub.hriddhi.lms.BuildConfig
 import com.coursehub.hriddhi.lms.core.config.AppConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -95,10 +96,11 @@ class AppUpdateManager @Inject constructor(
             if (AppConfig.isPlayStoreBuild) return@runCatching null
 
             val updateInfo = when {
-                AppConfig.updateManifestUrl.startsWith("https://") -> fetchFromCustomManifest(AppConfig.updateManifestUrl)
+                AppConfig.updateManifestUrl.startsWith("https://") ->
+                    fetchFromCustomManifest(AppConfig.updateManifestUrl)
                 AppConfig.updateRepoOwner.isNotBlank() && AppConfig.updateRepoName.isNotBlank() ->
                     fetchFromGitHubReleases(AppConfig.updateRepoOwner, AppConfig.updateRepoName)
-                else -> null
+                else -> error("Update repository is not configured in build properties.")
             } ?: return@runCatching null
 
             val newer = UpdateVersionComparator.isNewer(
@@ -112,53 +114,97 @@ class AppUpdateManager @Inject constructor(
     }
 
     private fun fetchFromCustomManifest(url: String): AppUpdateInfo? {
-        val req = Request.Builder().url(url).get().build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
+            .get()
+            .build()
         okHttpClient.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return null
+            if (!res.isSuccessful) error("Update manifest returned HTTP ${res.code}.")
             val body = res.body?.string() ?: return null
             return json.decodeFromString<AppUpdateInfo>(body)
         }
     }
 
     private fun fetchFromGitHubReleases(owner: String, repo: String): AppUpdateInfo? {
-        val url = "https://api.github.com/repos/$owner/$repo/releases/latest"
-        val req = Request.Builder()
-            .url(url)
+        val latestUrl = "https://api.github.com/repos/$owner/$repo/releases/latest"
+        val latestReq = Request.Builder()
+            .url(latestUrl)
             .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
             .get()
             .build()
-        okHttpClient.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return null
-            val raw = res.body?.string() ?: return null
-            val release = json.decodeFromString<GitHubReleaseDto>(raw)
-            val apkAsset = release.assets.firstOrNull {
-                it.name.endsWith(".apk", ignoreCase = true) && !it.name.contains("debug", ignoreCase = true)
-            } ?: release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
-                ?: return null
 
-            val shaAsset = release.assets.firstOrNull { it.name.endsWith(".sha256", ignoreCase = true) }
-            val checksum = shaAsset?.let { fetchSha256Text(it.browserDownloadUrl) }
-                ?: Regex("SHA256:\\s*([a-fA-F0-9]{64})").find(release.body)?.groupValues?.get(1)
-
-            val versionCode = Regex("VERSION_CODE:\\s*(\\d+)").find(release.body)?.groupValues?.get(1)?.toIntOrNull()
-                ?: (AppConfig.versionCode + 1)
-            val isMandatory = release.body.contains("[MANDATORY]", ignoreCase = true)
-
-            return AppUpdateInfo(
-                versionCode = versionCode,
-                versionName = release.tagName.removePrefix("v").ifBlank { release.name },
-                releaseNotes = release.body.ifBlank { "Performance, security, and UI enhancements." },
-                apkDownloadUrl = apkAsset.browserDownloadUrl,
-                sha256Checksum = checksum,
-                isMandatory = isMandatory,
-                mandatoryReason = if (isMandatory) "This update contains critical security or compatibility fixes." else null,
-                publishedAt = release.publishedAt
-            )
+        var release: GitHubReleaseDto? = null
+        okHttpClient.newCall(latestReq).execute().use { res ->
+            if (res.isSuccessful) {
+                val raw = res.body?.string()
+                if (!raw.isNullOrBlank()) {
+                    release = json.decodeFromString<GitHubReleaseDto>(raw)
+                }
+            }
         }
+
+        // Fallback to /releases?per_page=1 (catches pre-releases as well)
+        if (release == null) {
+            val listUrl = "https://api.github.com/repos/$owner/$repo/releases?per_page=1"
+            val listReq = Request.Builder()
+                .url(listUrl)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
+                .get()
+                .build()
+            okHttpClient.newCall(listReq).execute().use { res ->
+                when {
+                    res.code == 404 -> error("No public GitHub Release found for $owner/$repo. Make sure the repo is public and a Release with .apk is published.")
+                    !res.isSuccessful -> error("GitHub Releases API returned HTTP ${res.code}.")
+                    else -> {
+                        val raw = res.body?.string().orEmpty()
+                        val list = runCatching { json.decodeFromString<List<GitHubReleaseDto>>(raw) }.getOrDefault(emptyList())
+                        release = list.firstOrNull()
+                            ?: error("No GitHub Release published yet. Create a Release (e.g. tag v2.1.0) with your APK attached.")
+                    }
+                }
+            }
+        }
+
+        val resolved = release ?: return null
+        val apkAsset = resolved.assets.firstOrNull {
+            it.name.endsWith(".apk", ignoreCase = true) && !it.name.contains("debug", ignoreCase = true)
+        } ?: resolved.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+            ?: error("Latest release (${resolved.tagName}) does not have an .apk file attached.")
+
+        val shaAsset = resolved.assets.firstOrNull { it.name.endsWith(".sha256", ignoreCase = true) }
+        val checksum = shaAsset?.let { fetchSha256Text(it.browserDownloadUrl) }
+            ?: Regex("SHA256:\\s*([a-fA-F0-9]{64})").find(resolved.body)?.groupValues?.get(1)
+
+        val parsedTagVersion = resolved.tagName.removePrefix("v").ifBlank { resolved.name }
+        val versionCode = Regex("VERSION_CODE:\\s*(\\d+)").find(resolved.body)?.groupValues?.get(1)?.toIntOrNull()
+            ?: if (UpdateVersionComparator.isNewer(AppConfig.versionCode, AppConfig.versionName, AppConfig.versionCode, parsedTagVersion)) {
+                AppConfig.versionCode + 1
+            } else {
+                AppConfig.versionCode
+            }
+        val isMandatory = resolved.body.contains("[MANDATORY]", ignoreCase = true)
+
+        return AppUpdateInfo(
+            versionCode = versionCode,
+            versionName = parsedTagVersion,
+            releaseNotes = resolved.body.ifBlank { "Performance, liquid glass UI, and security improvements." },
+            apkDownloadUrl = apkAsset.browserDownloadUrl,
+            sha256Checksum = checksum,
+            isMandatory = isMandatory,
+            mandatoryReason = if (isMandatory) "This update contains critical security or compatibility fixes." else null,
+            publishedAt = resolved.publishedAt
+        )
     }
 
     private fun fetchSha256Text(url: String): String? = runCatching {
-        val req = Request.Builder().url(url).get().build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
+            .get()
+            .build()
         okHttpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@runCatching null
             res.body?.string()?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.length == 64 }
@@ -175,7 +221,11 @@ class AppUpdateManager @Inject constructor(
         val targetApk = File(updatesDir, "coursehub-v${update.versionName}.apk")
         if (targetApk.exists()) targetApk.delete()
 
-        val req = Request.Builder().url(update.apkDownloadUrl).get().build()
+        val req = Request.Builder()
+            .url(update.apkDownloadUrl)
+            .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
+            .get()
+            .build()
         try {
             okHttpClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
@@ -214,7 +264,7 @@ class AppUpdateManager @Inject constructor(
                     return@flow
                 }
 
-                if (!verifyApkMatchesInstalledSigner(targetApk)) {
+                if (!BuildConfig.DEBUG && !verifyApkMatchesInstalledSigner(targetApk)) {
                     targetApk.delete()
                     emit(UpdateDownloadState.Error("Security verification failed: APK signing certificate does not match."))
                     return@flow

@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -32,6 +33,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -49,7 +51,7 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTube
 import kotlinx.coroutines.delay
 
 /**
- * Pro Liquid Glass Dual-Engine Video Player:
+ * Pro Liquid Glass Dual-Engine Video Player (Crash-Hardened):
  * - Compliant YouTube Unlisted Player with floating auto-hiding glass HUD, smooth scrubbing,
  *   double-tap +/-10s, fullscreen landscape mode, speed selector, prev/next lesson, and moving watermark.
  * - Native Media3 ExoPlayer for direct MP4/HLS streams.
@@ -77,7 +79,7 @@ fun CourseVideoPlayer(
         !youtubeVideoId.isNullOrBlank() -> {
             YouTubeProGlassPlayer(
                 videoId = youtubeVideoId,
-                startPositionSeconds = startPositionSeconds,
+                startPositionSeconds = startPositionSeconds.coerceAtLeast(0),
                 watermarkName = watermarkName,
                 watermarkEmail = watermarkEmail,
                 watermarkUserId = watermarkUserId,
@@ -96,7 +98,7 @@ fun CourseVideoPlayer(
         !directStreamUrl.isNullOrBlank() -> {
             Media3DirectPlayer(
                 streamUrl = directStreamUrl,
-                startPositionSeconds = startPositionSeconds,
+                startPositionSeconds = startPositionSeconds.coerceAtLeast(0),
                 watermarkName = watermarkName,
                 watermarkEmail = watermarkEmail,
                 watermarkUserId = watermarkUserId,
@@ -143,7 +145,8 @@ private fun YouTubeProGlassPlayer(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var playerRef by remember(videoId) { mutableStateOf<YouTubePlayer?>(null) }
-    var playerViewRef by remember(videoId) { mutableStateOf<YouTubePlayerView?>(null) }
+    val playerViewHolder = remember(videoId) { arrayOfNulls<YouTubePlayerView>(1) }
+    var playerError by remember(videoId) { mutableStateOf<String?>(null) }
     var isPlaying by remember(videoId) { mutableStateOf(false) }
     var isBuffering by remember(videoId) { mutableStateOf(true) }
     var currentSec by remember(videoId) { mutableFloatStateOf(startPositionSeconds.toFloat()) }
@@ -165,7 +168,6 @@ private fun YouTubeProGlassPlayer(
         )
     }
 
-    // Auto-hide HUD while playing
     LaunchedEffect(showHud, isPlaying) {
         if (showHud && isPlaying) {
             delay(3500)
@@ -173,45 +175,48 @@ private fun YouTubeProGlassPlayer(
         }
     }
 
-    // Fullscreen orientation + system bar management
     DisposableEffect(isFullscreen) {
         val activity = context.findActivity()
         if (activity != null) {
-            val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-            if (isFullscreen) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            } else {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                controller.show(WindowInsetsCompat.Type.systemBars())
+            runCatching {
+                val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                if (isFullscreen) {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                } else {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
         onDispose {
             val act = context.findActivity()
             if (act != null && isFullscreen) {
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                WindowCompat.getInsetsController(act.window, act.window.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                runCatching {
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    WindowCompat.getInsetsController(act.window, act.window.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
     }
 
-    // Cleanly release YouTubePlayerView on dispose
     DisposableEffect(videoId) {
         onDispose {
             runCatching {
-                playerViewRef?.let { view ->
+                playerViewHolder[0]?.let { view ->
                     lifecycleOwner.lifecycle.removeObserver(view)
                     view.release()
                 }
             }
-            playerViewRef = null
+            playerViewHolder[0] = null
             playerRef = null
         }
     }
 
-    val displaySec = scrubbingSec ?: currentSec
+    val safeMax = durationSec.coerceAtLeast(1f)
+    val displaySec = (scrubbingSec ?: currentSec).coerceIn(0f, safeMax)
 
     Box(
         modifier = modifier
@@ -224,56 +229,86 @@ private fun YouTubeProGlassPlayer(
             .background(Color.Black)
             .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp))
     ) {
-        AndroidView(
-            factory = { ctx ->
-                YouTubePlayerView(ctx).apply {
-                    playerViewRef = this
-                    enableAutomaticInitialization = false
-                    lifecycleOwner.lifecycle.addObserver(this)
-                    val options = IFramePlayerOptions.Builder()
-                        .controls(0)
-                        .rel(0)
-                        .ivLoadPolicy(3)
-                        .ccLoadPolicy(0)
-                        .build()
-                    initialize(object : AbstractYouTubePlayerListener() {
-                        override fun onReady(youTubePlayer: YouTubePlayer) {
-                            playerRef = youTubePlayer
-                            youTubePlayer.loadVideo(videoId, startPositionSeconds.toFloat())
+        if (playerError != null) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxSize().padding(16.dp)
+            ) {
+                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(36.dp))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = playerError.orEmpty(),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    YouTubePlayerView(ctx).apply {
+                        playerViewHolder[0] = this
+                        enableAutomaticInitialization = false
+                        runCatching {
+                            lifecycleOwner.lifecycle.addObserver(this)
+                            val options = IFramePlayerOptions.Builder()
+                                .controls(0)
+                                .rel(0)
+                                .ivLoadPolicy(3)
+                                .ccLoadPolicy(0)
+                                .build()
+                            initialize(object : AbstractYouTubePlayerListener() {
+                                override fun onReady(youTubePlayer: YouTubePlayer) {
+                                    playerRef = youTubePlayer
+                                    youTubePlayer.loadVideo(videoId, startPositionSeconds.toFloat())
+                                    isBuffering = false
+                                }
+
+                                override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
+                                    currentSec = second
+                                    val secInt = second.toInt()
+                                    if (secInt - lastReportedSec >= 10 || (secInt > 0 && secInt < lastReportedSec)) {
+                                        lastReportedSec = secInt
+                                        onPositionChanged(secInt)
+                                    }
+                                }
+
+                                override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) {
+                                    if (duration > 0f) durationSec = duration
+                                }
+
+                                override fun onError(
+                                    youTubePlayer: YouTubePlayer,
+                                    error: PlayerConstants.PlayerError
+                                ) {
+                                    isBuffering = false
+                                    playerError = "Video playback error: ${error.name}"
+                                }
+
+                                override fun onStateChange(
+                                    youTubePlayer: YouTubePlayer,
+                                    state: PlayerConstants.PlayerState
+                                ) {
+                                    isPlaying = state == PlayerConstants.PlayerState.PLAYING
+                                    isBuffering = state == PlayerConstants.PlayerState.BUFFERING
+                                    if (state == PlayerConstants.PlayerState.ENDED) {
+                                        onPositionChanged(durationSec.toInt())
+                                        onCompleted()
+                                    }
+                                }
+                            }, options)
+                        }.onFailure { err ->
                             isBuffering = false
+                            playerError = err.message ?: "Unable to initialize video player."
                         }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
-                        override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
-                            currentSec = second
-                            val secInt = second.toInt()
-                            if (secInt - lastReportedSec >= 10 || (secInt > 0 && secInt < lastReportedSec)) {
-                                lastReportedSec = secInt
-                                onPositionChanged(secInt)
-                            }
-                        }
-
-                        override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) {
-                            if (duration > 0f) durationSec = duration
-                        }
-
-                        override fun onStateChange(
-                            youTubePlayer: YouTubePlayer,
-                            state: PlayerConstants.PlayerState
-                        ) {
-                            isPlaying = state == PlayerConstants.PlayerState.PLAYING
-                            isBuffering = state == PlayerConstants.PlayerState.BUFFERING
-                            if (state == PlayerConstants.PlayerState.ENDED) {
-                                onPositionChanged(durationSec.toInt())
-                                onCompleted()
-                            }
-                        }
-                    }, options)
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Transparent Gesture Shield (prevents copying YouTube link + enables tap HUD & double-tap seek)
+        // Transparent Gesture Shield
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -283,7 +318,7 @@ private fun YouTubeProGlassPlayer(
                         onDoubleTap = { offset ->
                             val isRightSide = offset.x > size.width / 2f
                             val target = if (isRightSide) {
-                                (currentSec + 10f).coerceAtMost(durationSec)
+                                (currentSec + 10f).coerceAtMost(safeMax)
                             } else {
                                 (currentSec - 10f).coerceAtLeast(0f)
                             }
@@ -304,7 +339,7 @@ private fun YouTubeProGlassPlayer(
             )
         }
 
-        if (isBuffering) {
+        if (isBuffering && playerError == null) {
             CircularProgressIndicator(
                 color = CourseHubPalette.AuroraAqua,
                 modifier = Modifier.align(Alignment.Center)
@@ -313,7 +348,7 @@ private fun YouTubeProGlassPlayer(
 
         // Floating Liquid Glass HUD Overlay
         AnimatedVisibility(
-            visible = showHud,
+            visible = showHud && playerError == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -332,7 +367,6 @@ private fun YouTubeProGlassPlayer(
                     )
                     .padding(10.dp)
             ) {
-                // Top HUD row: Speed + Focus Mode + Fullscreen
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.End,
@@ -366,7 +400,6 @@ private fun YouTubeProGlassPlayer(
                     }
                 }
 
-                // Center Transport Controls
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -403,7 +436,7 @@ private fun YouTubeProGlassPlayer(
                         )
                     }
                     IconButton(onClick = {
-                        val t = (currentSec + 10f).coerceAtMost(durationSec)
+                        val t = (currentSec + 10f).coerceAtMost(safeMax)
                         currentSec = t
                         playerRef?.seekTo(t)
                     }) {
@@ -416,23 +449,22 @@ private fun YouTubeProGlassPlayer(
                     }
                 }
 
-                // Bottom Smooth Seekbar & Time
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                 ) {
                     Slider(
-                        value = displaySec.coerceIn(0f, durationSec.coerceAtLeast(1f)),
+                        value = displaySec,
                         onValueChange = { target -> scrubbingSec = target },
                         onValueChangeFinished = {
-                            val finalSec = scrubbingSec ?: currentSec
+                            val finalSec = (scrubbingSec ?: currentSec).coerceIn(0f, safeMax)
                             currentSec = finalSec
                             scrubbingSec = null
                             playerRef?.seekTo(finalSec)
                             onPositionChanged(finalSec.toInt())
                         },
-                        valueRange = 0f..durationSec.coerceAtLeast(1f),
+                        valueRange = 0f..safeMax,
                         colors = SliderDefaults.colors(
                             thumbColor = Color.White,
                             activeTrackColor = CourseHubPalette.AuroraAqua,
@@ -446,7 +478,7 @@ private fun YouTubeProGlassPlayer(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
                     ) {
                         Text(
-                            text = "${YouTubeUtils.formatDuration(displaySec.toInt())} / ${YouTubeUtils.formatDuration(durationSec.toInt())}",
+                            text = "${YouTubeUtils.formatDuration(displaySec.toInt())} / ${YouTubeUtils.formatDuration(safeMax.toInt())}",
                             color = Color.White.copy(alpha = 0.9f),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium
@@ -479,6 +511,8 @@ private fun Media3DirectPlayer(
 ) {
     val context = LocalContext.current
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
+    var streamError by remember(streamUrl) { mutableStateOf<String?>(null) }
+
     val exoPlayer = remember(streamUrl) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(streamUrl))
@@ -495,10 +529,14 @@ private fun Media3DirectPlayer(
                     onCompleted()
                 }
             }
+
+            override fun onPlayerError(error: PlaybackException) {
+                streamError = error.localizedMessage ?: "Direct stream playback failed."
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
-            onPositionChanged((exoPlayer.currentPosition / 1000L).toInt())
+            runCatching { onPositionChanged((exoPlayer.currentPosition / 1000L).toInt()) }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -521,15 +559,21 @@ private fun Media3DirectPlayer(
                 .clip(RoundedCornerShape(22.dp))
                 .background(Color.Black)
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = true
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            if (streamError != null) {
+                Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                    Text(streamError.orEmpty(), color = CourseHubPalette.AuroraCoral, textAlign = TextAlign.Center)
+                }
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             if (showWatermark && watermarkEmail.isNotBlank()) {
                 DynamicWatermarkOverlay(
                     email = watermarkEmail,

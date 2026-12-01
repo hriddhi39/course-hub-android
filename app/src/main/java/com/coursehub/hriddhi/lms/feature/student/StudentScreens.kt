@@ -167,7 +167,6 @@ fun StudentDashboardScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // Header matching website workspace
         item {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -218,7 +217,6 @@ fun StudentDashboardScreen(
             }
         }
 
-        // Announcement Banner
         session?.settings?.announcementBanner?.takeIf { it.isNotBlank() }?.let { banner ->
             item {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -231,7 +229,6 @@ fun StudentDashboardScreen(
             }
         }
 
-        // Progress Statistics Bento Card (Circular Ring + Active/Done/Pending pills)
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -268,7 +265,6 @@ fun StudentDashboardScreen(
             }
         }
 
-        // 7-Day Activity Capsule Bar Chart
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -292,7 +288,6 @@ fun StudentDashboardScreen(
             }
         }
 
-        // Quick Action Row
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 LiquidGlassCard(onClick = onOpenChat, modifier = Modifier.weight(1f)) {
@@ -312,7 +307,6 @@ fun StudentDashboardScreen(
             }
         }
 
-        // Continue Learning Section
         item {
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -352,17 +346,16 @@ fun StudentDashboardScreen(
                 }
             }
         } else {
-            items(enrolled, key = { it.id }) { course ->
+            items(enrolled, key = { "enrolled_${it.id}" }) { course ->
                 CourseGlassItem(course = course, onClick = { onOpenCourse(course.id) })
             }
         }
 
-        // Saved Bookmarks Hub
         if (bookmarks.isNotEmpty()) {
             item {
                 Text("Saved Bookmarks (${bookmarks.size})", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
             }
-            items(bookmarks.take(4), key = { it.lessonId }) { bm ->
+            items(bookmarks.take(4), key = { "bm_${it.lessonId}" }) { bm ->
                 LiquidGlassCard(onClick = { onOpenCourse(bm.courseId) }, modifier = Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = CourseHubPalette.AuroraAmber)
@@ -377,12 +370,11 @@ fun StudentDashboardScreen(
             }
         }
 
-        // Latest Announcements
         if (announcements.isNotEmpty()) {
             item {
                 Text("Announcements", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
             }
-            items(announcements.take(4), key = { it.id }) { ann ->
+            items(announcements.take(4), key = { "ann_${it.id}" }) { ann ->
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -466,21 +458,21 @@ fun MyCoursesScreen(
         if (active.isEmpty()) {
             item { LiquidGlassCard(modifier = Modifier.fillMaxWidth()) { Text("No courses in this category.", color = glass.textSecondary) } }
         } else {
-            items(active, key = { it.id }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
+            items(active, key = { "active_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
         }
 
         item { Text("Completed Courses (${completed.size})", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary) }
         if (completed.isEmpty()) {
             item { LiquidGlassCard(modifier = Modifier.fillMaxWidth()) { Text("No courses in this category.", color = glass.textSecondary) } }
         } else {
-            items(completed, key = { it.id }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
+            items(completed, key = { "completed_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
         }
 
         item { Text("Pending Enrollments (${pending.size})", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary) }
         if (pending.isEmpty()) {
             item { LiquidGlassCard(modifier = Modifier.fillMaxWidth()) { Text("No courses in this category.", color = glass.textSecondary) } }
         } else {
-            items(pending, key = { it.id }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
+            items(pending, key = { "pending_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
         }
     }
 }
@@ -543,7 +535,7 @@ fun MarketplaceScreen(
                 }
             }
         }
-        items(filtered, key = { it.id }) { course ->
+        items(filtered, key = { "market_${it.id}" }) { course ->
             CourseGlassItem(course = course, onClick = { onOpenCourseDetail(course.id) })
         }
     }
@@ -671,7 +663,7 @@ fun CourseDetailAndClassroomScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize().imePadding()
     ) {
-        item {
+        item(key = "header_$courseId") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
@@ -694,10 +686,11 @@ fun CourseDetailAndClassroomScreen(
             }
         }
 
-        // Pro Video Player
+        // Pro Video Player — UNIQUE prefixed key ("player_${activeLesson.id}") prevents LazyColumn duplicate key crash!
         if (activeLesson != null && (hasAccess || activeLesson.isPreview) && !activeLesson.isLocked) {
-            item(key = activeLesson.id) {
-                val ytId = activeLesson.youtubeVideoId ?: YouTubeUtils.extractVideoId(activeLesson.youtubeUrl)
+            item(key = "player_${activeLesson.id}") {
+                val ytId = activeLesson.youtubeVideoId?.takeIf { it.isNotBlank() }
+                    ?: YouTubeUtils.extractVideoId(activeLesson.youtubeUrl)
                 val directUrl = activeLesson.youtubeUrl?.takeIf { ytId == null && it.startsWith("https://") }
                 CourseVideoPlayer(
                     youtubeVideoId = ytId,
@@ -733,7 +726,7 @@ fun CourseDetailAndClassroomScreen(
                     }
                 )
             }
-            item {
+            item(key = "lesson_meta_${activeLesson.id}") {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -783,7 +776,7 @@ fun CourseDetailAndClassroomScreen(
                 }
             }
         } else if (!hasAccess) {
-            item {
+            item(key = "enroll_card_$courseId") {
                 val contactEmail = session?.settings?.contactEmail ?: "accccssss09@gmail.com"
                 val instructions = session?.settings?.enrollInstructions?.ifBlank {
                     "Contact $contactEmail or message our admin directly in-app to verify and unlock this course."
@@ -817,10 +810,10 @@ fun CourseDetailAndClassroomScreen(
         }
 
         if (!focusMode) {
-            item {
+            item(key = "curriculum_header") {
                 Text("Curriculum (${lessons.size} lessons)", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
             }
-            items(lessons, key = { it.id }) { lesson ->
+            items(lessons, key = { "lesson_${it.id}" }) { lesson ->
                 val unlocked = (hasAccess || lesson.isPreview) && !lesson.isLocked
                 val isSelected = selectedLesson?.id == lesson.id
                 LiquidGlassCard(
@@ -863,10 +856,10 @@ fun CourseDetailAndClassroomScreen(
             }
 
             if (hasAccess && docs.isNotEmpty()) {
-                item {
+                item(key = "docs_header") {
                     Text("Course Documents", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
                 }
-                items(docs, key = { it.id }) { doc ->
+                items(docs, key = { "doc_${it.id}" }) { doc ->
                     LiquidGlassCard(onClick = { onOpenDocument(doc.id) }, modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = CourseHubPalette.AuroraCoral)
@@ -882,7 +875,7 @@ fun CourseDetailAndClassroomScreen(
             }
 
             if (hasAccess && activeLesson != null && session?.settings?.featureToggles?.studentNotes != false) {
-                item {
+                item(key = "notes_card_${activeLesson.id}") {
                     LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("My Timestamped Notes", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)

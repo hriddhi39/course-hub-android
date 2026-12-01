@@ -88,6 +88,7 @@ class SettingsViewModel @Inject constructor(
 
     fun checkForUpdates(silentIfUpToDate: Boolean = false) {
         viewModelScope.launch {
+            if (!silentIfUpToDate) _status.value = "Checking for updates..."
             updateManager.checkForUpdate()
                 .onSuccess { info ->
                     _availableUpdate.value = info
@@ -95,8 +96,10 @@ class SettingsViewModel @Inject constructor(
                         _status.value = "You are on the latest version (v${AppConfig.versionName})."
                     }
                 }
-                .onFailure {
-                    if (!silentIfUpToDate) _status.value = "Could not reach update server."
+                .onFailure { e ->
+                    if (!silentIfUpToDate) {
+                        _status.value = e.message ?: "Could not reach update server."
+                    }
                 }
         }
     }
@@ -146,7 +149,7 @@ fun SettingsScreen(
             Text("Profile & Settings", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
         }
 
-        status?.let { item { GlassBadge(it, CourseHubPalette.AuroraAqua) } }
+        status?.let { item { LiquidGlassCard(modifier = Modifier.fillMaxWidth()) { Text(it, color = CourseHubPalette.AuroraAqua, style = MaterialTheme.typography.bodyMedium) } } }
 
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {

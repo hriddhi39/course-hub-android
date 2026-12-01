@@ -3,6 +3,8 @@ package com.coursehub.hriddhi.lms.navigation
 import android.net.Uri
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +72,7 @@ class AppRootViewModel @Inject constructor(
 }
 
 object Routes {
+    const val MAIN_TABS = "main_tabs"
     const val DASHBOARD = "dashboard"
     const val MY_COURSES = "my_courses"
     const val MARKETPLACE = "marketplace"
@@ -155,6 +158,7 @@ fun CourseHubAppRoot(
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route
+                val coroutineScope = rememberCoroutineScope()
 
                 LaunchedEffect(deepLinkConversationId) {
                     if (!deepLinkConversationId.isNullOrBlank()) {
@@ -178,7 +182,17 @@ fun CourseHubAppRoot(
                     }
                 }
 
-                val showBottomBar = currentRoute in bottomItems.map { it.route }
+                val pagerState = rememberPagerState(initialPage = 0, pageCount = { bottomItems.size })
+                val showBottomBar = currentRoute == Routes.MAIN_TABS
+
+                fun jumpToTab(index: Int) {
+                    coroutineScope.launch {
+                        if (currentRoute != Routes.MAIN_TABS) {
+                            navController.popBackStack(Routes.MAIN_TABS, inclusive = false)
+                        }
+                        pagerState.animateScrollToPage(index.coerceIn(0, bottomItems.lastIndex))
+                    }
+                }
 
                 LiquidAmbientBackground {
                     Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -187,57 +201,71 @@ fun CourseHubAppRoot(
 
                             NavHost(
                                 navController = navController,
-                                startDestination = Routes.DASHBOARD,
-                                enterTransition = { fadeIn() + slideInHorizontally { it / 18 } },
+                                startDestination = Routes.MAIN_TABS,
+                                enterTransition = { fadeIn() + slideInHorizontally { it / 16 } },
                                 exitTransition = { fadeOut() },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                composable(Routes.DASHBOARD) {
-                                    StudentDashboardScreen(
-                                        onOpenCourse = { id -> navController.navigate("course/$id") },
-                                        onOpenMarketplace = { navController.navigate(Routes.MARKETPLACE) },
-                                        onOpenMyCourses = { navController.navigate(Routes.MY_COURSES) },
-                                        onOpenDocuments = { navController.navigate(Routes.DOCUMENTS) },
-                                        onOpenChat = { navController.navigate(Routes.CHAT) },
-                                        onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
-                                        onOpenAdmin = { navController.navigate(Routes.ADMIN) }
-                                    )
+                                // Main 5-Tab Swipeable HorizontalPager (Swipe Left/Right smoothly!)
+                                composable(Routes.MAIN_TABS) {
+                                    HorizontalPager(
+                                        state = pagerState,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) { page ->
+                                        when (page) {
+                                            0 -> StudentDashboardScreen(
+                                                onOpenCourse = { id -> navController.navigate("course/$id") },
+                                                onOpenMarketplace = { jumpToTab(1) },
+                                                onOpenMyCourses = { navController.navigate(Routes.MY_COURSES) },
+                                                onOpenDocuments = { jumpToTab(2) },
+                                                onOpenChat = {
+                                                    if (activeSession.isAdmin) navController.navigate(Routes.CHAT)
+                                                    else jumpToTab(3)
+                                                },
+                                                onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                                                onOpenAdmin = { if (activeSession.isAdmin) jumpToTab(3) }
+                                            )
+                                            1 -> MarketplaceScreen(
+                                                onOpenCourseDetail = { id -> navController.navigate("course/$id") }
+                                            )
+                                            2 -> DocumentsVaultScreen(
+                                                onOpenViewer = { docId -> navController.navigate("doc/$docId") }
+                                            )
+                                            3 -> {
+                                                if (activeSession.isAdmin) {
+                                                    AdminControlCenterScreen(
+                                                        onOpenConversation = { convId, name ->
+                                                            navController.navigate("conversation/$convId/${Uri.encode(name)}")
+                                                        },
+                                                        onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN) }
+                                                    )
+                                                } else {
+                                                    DirectChatScreen(
+                                                        explicitConversationId = null,
+                                                        peerTitle = "Course Hub Admin"
+                                                    )
+                                                }
+                                            }
+                                            4 -> SettingsScreen(viewModel = settingsViewModel)
+                                        }
+                                    }
                                 }
+
                                 composable(Routes.MY_COURSES) {
                                     MyCoursesScreen(
                                         onOpenCourse = { id -> navController.navigate("course/$id") },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
-                                composable(Routes.MARKETPLACE) {
-                                    MarketplaceScreen(
-                                        onOpenCourseDetail = { id -> navController.navigate("course/$id") }
-                                    )
-                                }
-                                composable(Routes.DOCUMENTS) {
-                                    DocumentsVaultScreen(
-                                        onOpenViewer = { docId -> navController.navigate("doc/$docId") }
-                                    )
-                                }
                                 composable(Routes.CHAT) {
                                     DirectChatScreen(
                                         explicitConversationId = null,
-                                        peerTitle = "Course Hub Admin"
-                                    )
-                                }
-                                composable(Routes.ADMIN) {
-                                    AdminControlCenterScreen(
-                                        onOpenConversation = { convId, name ->
-                                            navController.navigate("conversation/$convId/${Uri.encode(name)}")
-                                        },
-                                        onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN) }
+                                        peerTitle = "Course Hub Admin",
+                                        onBack = { navController.popBackStack() }
                                     )
                                 }
                                 composable(Routes.SUPER_ADMIN) {
                                     SuperAdminScreen(onBack = { navController.popBackStack() })
-                                }
-                                composable(Routes.SETTINGS) {
-                                    SettingsScreen(viewModel = settingsViewModel)
                                 }
                                 composable(Routes.NOTIFICATIONS) {
                                     NotificationsScreen(onBack = { navController.popBackStack() })
@@ -285,14 +313,8 @@ fun CourseHubAppRoot(
                         if (showBottomBar) {
                             GlassFloatingNavBar(
                                 items = bottomItems,
-                                currentRoute = currentRoute,
-                                onSelect = { item ->
-                                    navController.navigate(item.route) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                selectedIndex = pagerState.currentPage,
+                                onSelectIndex = { idx -> jumpToTab(idx) },
                                 modifier = Modifier.align(Alignment.BottomCenter)
                             )
                         }
