@@ -16,6 +16,7 @@ import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.storage.Storage
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -64,14 +65,23 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(supabase: SupabaseClient): OkHttpClient {
+        val apiHost = AppConfig.apiBaseUrl.toHttpUrlOrNull()?.host
+
         val authInterceptor = Interceptor { chain ->
-            val token = runCatching { supabase.auth.currentAccessTokenOrNull() }.getOrNull()
-            val reqBuilder = chain.request().newBuilder()
-                .header("Accept", "application/json")
+            val request = chain.request()
+            val isBackendApi = !apiHost.isNullOrBlank() &&
+                request.url.host.equals(apiHost, ignoreCase = true)
+
+            val reqBuilder = request.newBuilder()
                 .header("X-Client-Platform", "android-native")
                 .header("X-App-Version", AppConfig.versionName)
-            if (!token.isNullOrBlank()) {
-                reqBuilder.header("Authorization", "Bearer $token")
+
+            if (isBackendApi) {
+                reqBuilder.header("Accept", "application/json")
+                val token = runCatching { supabase.auth.currentAccessTokenOrNull() }.getOrNull()
+                if (!token.isNullOrBlank()) {
+                    reqBuilder.header("Authorization", "Bearer $token")
+                }
             }
             chain.proceed(reqBuilder.build())
         }

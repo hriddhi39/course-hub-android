@@ -23,6 +23,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -88,9 +89,16 @@ object UpdateVersionComparator {
 @Singleton
 class AppUpdateManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val okHttpClient: OkHttpClient,
     private val json: Json
 ) {
+    // Dedicated clean client so Supabase Bearer tokens are NEVER sent to GitHub API
+    private val publicHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
     suspend fun checkForUpdate(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
             if (AppConfig.isPlayStoreBuild) return@runCatching null
@@ -119,7 +127,7 @@ class AppUpdateManager @Inject constructor(
             .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
             .get()
             .build()
-        okHttpClient.newCall(req).execute().use { res ->
+        publicHttpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) error("Update manifest returned HTTP ${res.code}.")
             val body = res.body?.string() ?: return null
             return json.decodeFromString<AppUpdateInfo>(body)
@@ -136,7 +144,7 @@ class AppUpdateManager @Inject constructor(
             .build()
 
         var release: GitHubReleaseDto? = null
-        okHttpClient.newCall(latestReq).execute().use { res ->
+        publicHttpClient.newCall(latestReq).execute().use { res ->
             if (res.isSuccessful) {
                 val raw = res.body?.string()
                 if (!raw.isNullOrBlank()) {
@@ -145,7 +153,6 @@ class AppUpdateManager @Inject constructor(
             }
         }
 
-        // Fallback to /releases?per_page=1 (catches pre-releases as well)
         if (release == null) {
             val listUrl = "https://api.github.com/repos/$owner/$repo/releases?per_page=1"
             val listReq = Request.Builder()
@@ -154,15 +161,15 @@ class AppUpdateManager @Inject constructor(
                 .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
                 .get()
                 .build()
-            okHttpClient.newCall(listReq).execute().use { res ->
+            publicHttpClient.newCall(listReq).execute().use { res ->
                 when {
-                    res.code == 404 -> error("No public GitHub Release found for $owner/$repo. Make sure the repo is public and a Release with .apk is published.")
+                    res.code == 404 -> error("No public GitHub Release found for $owner/$repo. Make sure the repo is Public and a Release with .apk is published.")
                     !res.isSuccessful -> error("GitHub Releases API returned HTTP ${res.code}.")
                     else -> {
                         val raw = res.body?.string().orEmpty()
                         val list = runCatching { json.decodeFromString<List<GitHubReleaseDto>>(raw) }.getOrDefault(emptyList())
                         release = list.firstOrNull()
-                            ?: error("No GitHub Release published yet. Create a Release (e.g. tag v2.1.0) with your APK attached.")
+                            ?: error("No GitHub Release published yet. Create a Release (e.g. tag v2.3.0) with your .apk attached.")
                     }
                 }
             }
@@ -176,10 +183,10 @@ class AppUpdateManager @Inject constructor(
 
         val shaAsset = resolved.assets.firstOrNull { it.name.endsWith(".sha256", ignoreCase = true) }
         val checksum = shaAsset?.let { fetchSha256Text(it.browserDownloadUrl) }
-            ?: Regex("SHA256:\\s*([a-fA-F0-9]{64})").find(resolved.body)?.groupValues?.get(1)
+            ?: Regex("""SHA256:\s*([a-fA-F0-9]{64})""").find(resolved.body)?.groupValues?.get(1)
 
         val parsedTagVersion = resolved.tagName.removePrefix("v").ifBlank { resolved.name }
-        val versionCode = Regex("VERSION_CODE:\\s*(\\d+)").find(resolved.body)?.groupValues?.get(1)?.toIntOrNull()
+        val versionCode = Regex("""VERSION_CODE:\s*(\d+)""").find(resolved.body)?.groupValues?.get(1)?.toIntOrNull()
             ?: if (UpdateVersionComparator.isNewer(AppConfig.versionCode, AppConfig.versionName, AppConfig.versionCode, parsedTagVersion)) {
                 AppConfig.versionCode + 1
             } else {
@@ -205,9 +212,9 @@ class AppUpdateManager @Inject constructor(
             .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
             .get()
             .build()
-        okHttpClient.newCall(req).execute().use { res ->
+        publicHttpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@runCatching null
-            res.body?.string()?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.length == 64 }
+            res.body?.string()?.trim()?.split(Regex("""\s+"""))?.firstOrNull()?.takeIf { it.length == 64 }
         }
     }.getOrNull()
 
@@ -227,7 +234,7 @@ class AppUpdateManager @Inject constructor(
             .get()
             .build()
         try {
-            okHttpClient.newCall(req).execute().use { res ->
+            publicHttpClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
                     emit(UpdateDownloadState.Error("Download failed (HTTP ${res.code})."))
                     return@flow

@@ -47,6 +47,12 @@ class SettingsViewModel @Inject constructor(
     private val _downloadState = MutableStateFlow<UpdateDownloadState?>(null)
     val downloadState: StateFlow<UpdateDownloadState?> = _downloadState.asStateFlow()
 
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val _updateMessage = MutableStateFlow<Pair<String, Boolean>?>(null)
+    val updateMessage: StateFlow<Pair<String, Boolean>?> = _updateMessage.asStateFlow()
+
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status.asStateFlow()
 
@@ -70,6 +76,7 @@ class SettingsViewModel @Inject constructor(
             documentRepository.clearAllLocalCaches()
             refreshCacheSize()
             _status.value = "Offline cache cleared."
+            authRepository.emitToast("Offline cache cleared ✓")
         }
     }
 
@@ -81,26 +88,43 @@ class SettingsViewModel @Inject constructor(
     fun saveProfile(fullName: String, phone: String, bio: String) {
         viewModelScope.launch {
             authRepository.updateProfileDetails(fullName, phone, bio)
-                .onSuccess { _status.value = "Profile updated." }
-                .onFailure { _status.value = it.message }
+                .onSuccess {
+                    _status.value = "Profile updated."
+                    authRepository.emitToast("Profile saved ✓")
+                }
+                .onFailure {
+                    _status.value = it.message
+                    authRepository.emitToast(it.message ?: "Update failed", isError = true)
+                }
         }
     }
 
     fun checkForUpdates(silentIfUpToDate: Boolean = false) {
+        if (_isCheckingUpdate.value) return
         viewModelScope.launch {
-            if (!silentIfUpToDate) _status.value = "Checking for updates..."
+            _isCheckingUpdate.value = true
+            if (!silentIfUpToDate) {
+                _updateMessage.value = "Checking GitHub Releases..." to false
+            }
             updateManager.checkForUpdate()
                 .onSuccess { info ->
                     _availableUpdate.value = info
-                    if (info == null && !silentIfUpToDate) {
-                        _status.value = "You are on the latest version (v${AppConfig.versionName})."
+                    if (info != null) {
+                        _updateMessage.value = "Update v${info.versionName} found!" to false
+                    } else if (!silentIfUpToDate) {
+                        val msg = "You are already on the latest version (v${AppConfig.versionName})."
+                        _updateMessage.value = msg to false
+                        authRepository.emitToast(msg)
                     }
                 }
                 .onFailure { e ->
                     if (!silentIfUpToDate) {
-                        _status.value = e.message ?: "Could not reach update server."
+                        val msg = e.message ?: "Could not reach update server."
+                        _updateMessage.value = msg to true
+                        authRepository.emitToast(msg, isError = true)
                     }
                 }
+            _isCheckingUpdate.value = false
         }
     }
 
@@ -129,8 +153,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val session by viewModel.session.collectAsState()
     val prefs by viewModel.prefs.collectAsState()
-    val update by viewModel.availableUpdate.collectAsState()
-    val downloadState by viewModel.downloadState.collectAsState()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
+    val updateMessage by viewModel.updateMessage.collectAsState()
     val status by viewModel.status.collectAsState()
     val cacheSize by viewModel.cacheSizeMb.collectAsState()
     val glass = LocalGlassColors.current
@@ -149,7 +173,13 @@ fun SettingsScreen(
             Text("Profile & Settings", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
         }
 
-        status?.let { item { LiquidGlassCard(modifier = Modifier.fillMaxWidth()) { Text(it, color = CourseHubPalette.AuroraAqua, style = MaterialTheme.typography.bodyMedium) } } }
+        status?.let {
+            item {
+                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(it, color = CourseHubPalette.AuroraAqua, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
 
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -249,11 +279,19 @@ fun SettingsScreen(
                         GlassBadge("Verified APK", CourseHubPalette.AuroraLime)
                     }
                     PrismaticPillButton(
-                        text = "Check for Updates",
+                        text = if (isCheckingUpdate) "Checking..." else "Check for Updates",
+                        loading = isCheckingUpdate,
                         icon = Icons.Rounded.SystemUpdate,
                         onClick = { viewModel.checkForUpdates(silentIfUpToDate = false) },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    updateMessage?.let { (msg, isError) ->
+                        Text(
+                            text = msg,
+                            color = if (isError) CourseHubPalette.AuroraCoral else CourseHubPalette.AuroraLime,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                 }
             }
         }
@@ -268,16 +306,6 @@ fun SettingsScreen(
                 Text("Sign Out Securely", color = CourseHubPalette.AuroraCoral)
             }
         }
-    }
-
-    update?.let { info ->
-        AppUpdateDialog(
-            update = info,
-            downloadState = downloadState,
-            updateManager = viewModel.updateManager,
-            onDownload = { viewModel.startUpdateDownload(info) },
-            onDismiss = { viewModel.dismissOptionalUpdate() }
-        )
     }
 }
 
