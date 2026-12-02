@@ -44,6 +44,14 @@ fun Context.findActivity(): Activity? {
 @Composable
 fun SecureScreenEffect(enabled: Boolean = true) {
     val context = LocalContext.current
+    androidx.compose.runtime.SideEffect {
+        val window = context.findActivity()?.window
+        if (enabled) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
     DisposableEffect(enabled) {
         val window = context.findActivity()?.window
         if (enabled) {
@@ -51,11 +59,7 @@ fun SecureScreenEffect(enabled: Boolean = true) {
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
-        onDispose {
-            if (enabled) {
-                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
+        onDispose { }
     }
 }
 

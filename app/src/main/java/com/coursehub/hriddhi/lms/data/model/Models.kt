@@ -402,7 +402,38 @@ data class UserSessionState(
     val settings: PlatformSettingsDto
 ) {
     val isSuperAdmin: Boolean get() = AppRole.SUPER_ADMIN in roles
+    val isFullAdmin: Boolean get() = isSuperAdmin || AppRole.ADMIN in roles
+    val isCourseManager: Boolean get() = AppRole.COURSE_MANAGER in roles
+    val isModerator: Boolean get() = AppRole.MODERATOR in roles
+    val isSupportStaff: Boolean get() = AppRole.SUPPORT_STAFF in roles
     val isAdmin: Boolean get() = roles.any { it in AppRole.ADMIN_SET }
+
+    // Granular RBAC permissions
+    val canViewAnalytics: Boolean get() = isFullAdmin || isCourseManager
+    val canViewLiveActivity: Boolean get() = isAdmin
+    val canManageCourses: Boolean get() = isFullAdmin || isCourseManager
+    val canManageDocuments: Boolean get() = isFullAdmin || isCourseManager
+    val canViewStudents: Boolean get() = isFullAdmin || isModerator || isSupportStaff
+    val canCreateStudent: Boolean get() = isFullAdmin
+    val canSuspendStudent: Boolean get() = isFullAdmin || isModerator
+    val canKillStudentSessions: Boolean get() = isFullAdmin || isModerator
+    val canResetStudentPassword: Boolean get() = isFullAdmin || isSupportStaff
+    val canDeleteStudent: Boolean get() = isSuperAdmin
+    val canViewEnrollments: Boolean get() = isAdmin
+    val canEditEnrollments: Boolean get() = isFullAdmin || isSupportStaff
+    val canAccessInbox: Boolean get() = isFullAdmin || isModerator || isSupportStaff
+    val canPublishAnnouncements: Boolean get() = isFullAdmin || isCourseManager || isModerator
+
+    val primaryRoleLabel: String
+        get() = when {
+            isSuperAdmin -> "Super Admin"
+            AppRole.ADMIN in roles -> "Admin"
+            isCourseManager -> "Course Manager"
+            isModerator -> "Moderator"
+            isSupportStaff -> "Support Staff"
+            else -> "Student"
+        }
+
     val isSuspended: Boolean get() = profile.status == "suspended" && !isSuperAdmin
     val requiresPasswordChange: Boolean get() = profile.mustChangePassword
     val isInMaintenance: Boolean get() = settings.maintenanceMode && !isAdmin

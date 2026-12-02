@@ -26,7 +26,6 @@ import androidx.lifecycle.viewModelScope
 import com.coursehub.hriddhi.lms.core.database.CachedDocumentEntity
 import com.coursehub.hriddhi.lms.core.designsystem.*
 import com.coursehub.hriddhi.lms.core.security.DynamicWatermarkOverlay
-import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.DocumentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -226,7 +225,6 @@ fun ProtectedDocumentViewerScreen(
     val session by viewModel.session.collectAsState()
 
     // Admins can take screenshots; non-admin students have privacy protection enabled
-    SecureScreenEffect(enabled = session?.isAdmin != true)
     val glass = LocalGlassColors.current
     var pages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
 

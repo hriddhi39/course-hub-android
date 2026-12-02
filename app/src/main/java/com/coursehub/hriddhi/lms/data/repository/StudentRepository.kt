@@ -18,6 +18,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -113,22 +115,48 @@ class StudentRepository @Inject constructor(
     fun observePendingSyncCount(): Flow<Int> = pendingActionDao.observePendingCount()
 
     suspend fun refreshDashboardData(userId: String): Result<Unit> = runCatching {
-        val courses = supabase.postgrest["courses"]
-            .select {
-                order("created_at", Order.DESCENDING)
-            }.decodeList<CourseDto>()
+        coroutineScope {
+            val coursesDef = async {
+                supabase.postgrest["courses"]
+                    .select { order("created_at", Order.DESCENDING) }
+                    .decodeList<CourseDto>()
+            }
+            val enrollmentsDef = async {
+                runCatching {
+                    supabase.postgrest["enrollments"]
+                        .select { filter { eq("user_id", userId) } }
+                        .decodeList<EnrollmentDto>()
+                }.getOrDefault(emptyList())
+            }
+            val progressDef = async {
+                runCatching {
+                    supabase.postgrest["course_progress"]
+                        .select { filter { eq("user_id", userId) } }
+                        .decodeList<CourseProgressDto>()
+                }.getOrDefault(emptyList())
+            }
+            val announcementsDef = async {
+                runCatching {
+                    supabase.postgrest["announcements"]
+                        .select { order("created_at", Order.DESCENDING) }
+                        .decodeList<AnnouncementDto>()
+                }.getOrDefault(emptyList())
+            }
+            val notificationsDef = async {
+                runCatching {
+                    supabase.postgrest["notifications"]
+                        .select {
+                            filter { eq("user_id", userId) }
+                            order("created_at", Order.DESCENDING)
+                        }.decodeList<NotificationDto>()
+                }.getOrDefault(emptyList())
+            }
 
-        val enrollments = runCatching {
-            supabase.postgrest["enrollments"]
-                .select { filter { eq("user_id", userId) } }
-                .decodeList<EnrollmentDto>()
-        }.getOrDefault(emptyList())
-
-        val progressList = runCatching {
-            supabase.postgrest["course_progress"]
-                .select { filter { eq("user_id", userId) } }
-                .decodeList<CourseProgressDto>()
-        }.getOrDefault(emptyList())
+            val courses = coursesDef.await()
+            val enrollments = enrollmentsDef.await()
+            val progressList = progressDef.await()
+            val announcements = announcementsDef.await()
+            val notifications = notificationsDef.await()
 
         val enrollmentMap = enrollments.associateBy { it.courseId }
         val progressMap = progressList.associateBy { it.courseId }
@@ -171,82 +199,77 @@ class StudentRepository @Inject constructor(
             bookmarkDao.deleteBookmarksForRemovedCourses(entities.map { it.id })
         }
 
-        val announcements = runCatching {
-            supabase.postgrest["announcements"]
-                .select { order("created_at", Order.DESCENDING) }
-                .decodeList<AnnouncementDto>()
-        }.getOrDefault(emptyList())
+            notificationDao.replaceAllAnnouncements(
+                announcements.map {
+                    CachedAnnouncementEntity(
+                        id = it.id,
+                        title = it.title,
+                        content = it.content,
+                        targetScope = it.targetScope,
+                        courseId = it.courseId,
+                        isPinned = it.isPinned,
+                        createdAt = it.createdAt
+                    )
+                }
+            )
 
-        notificationDao.replaceAllAnnouncements(
-            announcements.map {
-                CachedAnnouncementEntity(
-                    id = it.id,
-                    title = it.title,
-                    content = it.content,
-                    targetScope = it.targetScope,
-                    courseId = it.courseId,
-                    isPinned = it.isPinned,
-                    createdAt = it.createdAt
-                )
-            }
-        )
-
-        val notifications = runCatching {
-            supabase.postgrest["notifications"]
-                .select {
-                    filter { eq("user_id", userId) }
-                    order("created_at", Order.DESCENDING)
-                }.decodeList<NotificationDto>()
-        }.getOrDefault(emptyList())
-
-        notificationDao.replaceAllNotifications(
-            notifications.map {
-                CachedNotificationEntity(
-                    id = it.id,
-                    type = it.type,
-                    title = it.title,
-                    message = it.message,
-                    linkUrl = it.linkUrl,
-                    isRead = it.isRead,
-                    createdAt = it.createdAt
-                )
-            }
-        )
+            notificationDao.replaceAllNotifications(
+                notifications.map {
+                    CachedNotificationEntity(
+                        id = it.id,
+                        type = it.type,
+                        title = it.title,
+                        message = it.message,
+                        linkUrl = it.linkUrl,
+                        isRead = it.isRead,
+                        createdAt = it.createdAt
+                    )
+                }
+            )
+        }
         Unit
     }
 
     suspend fun refreshCourseCurriculum(userId: String, courseId: String): Result<Unit> = runCatching {
-        val subjects = runCatching {
-            supabase.postgrest["course_subjects"]
-                .select {
-                    filter { eq("course_id", courseId) }
-                    order("sort_order", Order.ASCENDING)
-                }.decodeList<CourseSubjectDto>()
-        }.getOrDefault(emptyList())
+        val (subjects, modules, lessons, progresses) = coroutineScope {
+            val sDef = async {
+                runCatching {
+                    supabase.postgrest["course_subjects"]
+                        .select {
+                            filter { eq("course_id", courseId) }
+                            order("sort_order", Order.ASCENDING)
+                        }.decodeList<CourseSubjectDto>()
+                }.getOrDefault(emptyList())
+            }
+            val mDef = async {
+                supabase.postgrest["course_modules"]
+                    .select {
+                        filter { eq("course_id", courseId) }
+                        order("sort_order", Order.ASCENDING)
+                    }.decodeList<CourseModuleDto>()
+            }
+            val lDef = async {
+                supabase.postgrest["lessons"]
+                    .select {
+                        filter { eq("course_id", courseId) }
+                        order("sort_order", Order.ASCENDING)
+                    }.decodeList<LessonDto>()
+            }
+            val pDef = async {
+                runCatching {
+                    supabase.postgrest["lesson_progress"]
+                        .select {
+                            filter {
+                                eq("user_id", userId)
+                                eq("course_id", courseId)
+                            }
+                        }.decodeList<LessonProgressDto>()
+                }.getOrDefault(emptyList()).associateBy { it.lessonId }
+            }
+            CurriculumQuad(sDef.await(), mDef.await(), lDef.await(), pDef.await())
+        }
         val subjectMap = subjects.associateBy { it.id }
-
-        val modules = supabase.postgrest["course_modules"]
-            .select {
-                filter { eq("course_id", courseId) }
-                order("sort_order", Order.ASCENDING)
-            }.decodeList<CourseModuleDto>()
         val moduleMap = modules.associateBy { it.id }
-
-        val lessons = supabase.postgrest["lessons"]
-            .select {
-                filter { eq("course_id", courseId) }
-                order("sort_order", Order.ASCENDING)
-            }.decodeList<LessonDto>()
-
-        val progresses = runCatching {
-            supabase.postgrest["lesson_progress"]
-                .select {
-                    filter {
-                        eq("user_id", userId)
-                        eq("course_id", courseId)
-                    }
-                }.decodeList<LessonProgressDto>()
-        }.getOrDefault(emptyList()).associateBy { it.lessonId }
 
         courseDao.replaceCourseLessons(courseId, 
             lessons.map { l ->
@@ -384,3 +407,10 @@ class StudentRepository @Inject constructor(
 
     suspend fun getCourseById(courseId: String): CachedCourseEntity? = courseDao.getCourse(courseId)
 }
+
+private data class CurriculumQuad(
+    val subjects: List<CourseSubjectDto>,
+    val modules: List<CourseModuleDto>,
+    val lessons: List<LessonDto>,
+    val progresses: Map<String, LessonProgressDto>
+)

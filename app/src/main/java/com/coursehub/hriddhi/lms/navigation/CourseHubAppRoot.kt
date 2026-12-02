@@ -2,6 +2,13 @@ package com.coursehub.hriddhi.lms.navigation
 
 import android.net.Uri
 import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
+import kotlin.math.absoluteValue
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -201,6 +208,11 @@ fun CourseHubAppRoot(
         accentTint = prefs.accentTint,
         uiStyle = prefs.uiStyle
     ) {
+        // Strict global Privacy Display (FLAG_SECURE):
+        // ONLY staff roles (Super Admin, Admin, Course Manager, Moderator, Support Staff) are exempt.
+        // All students & unauthenticated screens are permanently protected against screenshots & screen recording.
+        SecureScreenEffect(enabled = session?.isAdmin != true)
+
         when {
             initializing && session == null -> {
                 LiquidAmbientBackground {
@@ -247,13 +259,15 @@ fun CourseHubAppRoot(
                     }
                 }
 
-                val bottomItems = remember(activeSession.isAdmin, unreadAdminChats) {
+                val bottomItems = remember(activeSession.roles, unreadAdminChats) {
                     buildList {
                         add(GlassNavItem(Routes.DASHBOARD, "Home", Icons.Rounded.SpaceDashboard))
                         add(GlassNavItem(Routes.MARKETPLACE, "Courses", Icons.Rounded.Explore))
                         add(GlassNavItem(Routes.DOCUMENTS, "Vault", Icons.Rounded.Description))
                         if (activeSession.isAdmin) {
-                            add(GlassNavItem(Routes.ADMIN, "Admin", Icons.Rounded.AdminPanelSettings, badgeCount = unreadAdminChats))
+                            val panelLabel = if (activeSession.isFullAdmin) "Admin" else "Staff"
+                            val inboxBadge = if (activeSession.canAccessInbox) unreadAdminChats else 0
+                            add(GlassNavItem(Routes.ADMIN, panelLabel, Icons.Rounded.AdminPanelSettings, badgeCount = inboxBadge))
                         } else {
                             add(GlassNavItem(Routes.CHAT, "Chat", Icons.Rounded.ChatBubble))
                         }
@@ -269,7 +283,13 @@ fun CourseHubAppRoot(
                         if (currentRoute != Routes.MAIN_TABS) {
                             navController.popBackStack(Routes.MAIN_TABS, inclusive = false)
                         }
-                        pagerState.animateScrollToPage(index.coerceIn(0, bottomItems.lastIndex))
+                        pagerState.animateScrollToPage(
+                            page = index.coerceIn(0, bottomItems.lastIndex),
+                            animationSpec = spring(
+                                stiffness = Spring.StiffnessMediumLow,
+                                dampingRatio = Spring.DampingRatioNoBouncy
+                            )
+                        )
                     }
                 }
 
@@ -286,15 +306,44 @@ fun CourseHubAppRoot(
                             NavHost(
                                 navController = navController,
                                 startDestination = Routes.MAIN_TABS,
-                                enterTransition = { fadeIn() + slideInHorizontally { it / 16 } },
-                                exitTransition = { fadeOut() },
+                                enterTransition = {
+                                    fadeIn(tween(220)) +
+                                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 7 } +
+                                        scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.97f)
+                                },
+                                exitTransition = {
+                                    fadeOut(tween(180)) +
+                                        scaleOut(tween(260, easing = FastOutSlowInEasing), targetScale = 0.97f)
+                                },
+                                popEnterTransition = {
+                                    fadeIn(tween(200)) +
+                                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                        scaleIn(tween(260, easing = FastOutSlowInEasing), initialScale = 0.97f)
+                                },
+                                popExitTransition = {
+                                    fadeOut(tween(180)) +
+                                        slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 7 }
+                                },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 composable(Routes.MAIN_TABS) {
                                     HorizontalPager(
                                         state = pagerState,
+                                        beyondViewportPageCount = 1,
                                         modifier = Modifier.fillMaxSize()
                                     ) { page ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    val pageDist = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                                        .absoluteValue.coerceIn(0f, 1f)
+                                                    val s = 1f - (0.03f * pageDist)
+                                                    scaleX = s
+                                                    scaleY = s
+                                                    alpha = 1f - (0.18f * pageDist)
+                                                }
+                                        ) {
                                         when (page) {
                                             0 -> StudentDashboardScreen(
                                                 onOpenCourse = { id, lessonId -> openStudentCourse(id, lessonId) },
@@ -337,6 +386,7 @@ fun CourseHubAppRoot(
                                             }
                                             4 -> SettingsScreen(viewModel = settingsViewModel)
                                         }
+                                        }
                                     }
                                 }
 
@@ -375,7 +425,7 @@ fun CourseHubAppRoot(
                                             if (convMatch != null) {
                                                 navController.popBackStack()
                                                 navController.navigate("conversation/$convMatch/${Uri.encode(notif.title)}")
-                                            } else if (activeSession.isAdmin) {
+                                            } else if (activeSession.canAccessInbox) {
                                                 requestedAdminTab = "Inbox"
                                                 jumpToTab(3)
                                             } else {

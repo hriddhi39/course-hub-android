@@ -15,6 +15,9 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.Dispatchers
+import io.github.jan.supabase.postgrest.query.Columns
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -87,38 +90,60 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun getCoursesBundle(): Result<AdminCoursesResponse> = runCatching {
-        val apiBundle = runCatching { api.getAdminCourses() }.getOrNull()
-        val courses = runCatching {
-            supabase.postgrest["courses"]
-                .select { order("created_at", Order.DESCENDING) }
-                .decodeList<CourseDto>()
-        }.getOrNull() ?: apiBundle?.courses.orEmpty()
+        coroutineScope {
+            val coursesDef = async {
+                runCatching {
+                    supabase.postgrest["courses"]
+                        .select { order("created_at", Order.DESCENDING) }
+                        .decodeList<CourseDto>()
+                }.getOrNull()
+            }
+            val subjectsDef = async {
+                runCatching {
+                    supabase.postgrest["course_subjects"]
+                        .select { order("sort_order", Order.ASCENDING) }
+                        .decodeList<CourseSubjectDto>()
+                }.getOrDefault(emptyList())
+            }
+            val modulesDef = async {
+                runCatching {
+                    supabase.postgrest["course_modules"]
+                        .select { order("sort_order", Order.ASCENDING) }
+                        .decodeList<CourseModuleDto>()
+                }.getOrNull()
+            }
+            val lessonsDef = async {
+                runCatching {
+                    supabase.postgrest["lessons"]
+                        .select { order("sort_order", Order.ASCENDING) }
+                        .decodeList<LessonDto>()
+                }.getOrNull()
+            }
 
-        val subjects = runCatching {
-            supabase.postgrest["course_subjects"]
-                .select { order("sort_order", Order.ASCENDING) }
-                .decodeList<CourseSubjectDto>()
-        }.getOrDefault(emptyList())
+            val courses = coursesDef.await()
+            val subjects = subjectsDef.await()
+            val modules = modulesDef.await()
+            val lessons = lessonsDef.await()
 
-        val modules = runCatching {
-            supabase.postgrest["course_modules"]
-                .select { order("sort_order", Order.ASCENDING) }
-                .decodeList<CourseModuleDto>()
-        }.getOrNull() ?: apiBundle?.modules.orEmpty()
-
-        val lessons = runCatching {
-            supabase.postgrest["lessons"]
-                .select { order("sort_order", Order.ASCENDING) }
-                .decodeList<LessonDto>()
-        }.getOrNull() ?: apiBundle?.lessons.orEmpty()
-
-        AdminCoursesResponse(
-            courses = courses,
-            subjects = subjects,
-            modules = modules,
-            lessons = lessons,
-            categories = apiBundle?.categories.orEmpty()
-        )
+            if (courses != null && modules != null && lessons != null) {
+                AdminCoursesResponse(
+                    courses = courses,
+                    subjects = subjects,
+                    modules = modules,
+                    lessons = lessons,
+                    categories = emptyList()
+                )
+            } else {
+                val apiBundle = runCatching { api.getAdminCourses() }.getOrNull()
+                AdminCoursesResponse(
+                    courses = courses ?: apiBundle?.courses.orEmpty(),
+                    subjects = subjects,
+                    modules = modules ?: apiBundle?.modules.orEmpty(),
+                    lessons = lessons ?: apiBundle?.lessons.orEmpty(),
+                    categories = apiBundle?.categories.orEmpty()
+                )
+            }
+        }
     }
 
     suspend fun uploadThumbnailImage(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
@@ -146,47 +171,96 @@ class AdminRepository @Inject constructor(
         level: String,
         thumbnailUrl: String? = null,
         structureType: String = "single_subject"
-    ): Result<Unit> = runCatching {
+    ): Result<String?> = runCatching {
+        val cleanTitle = title.trim()
+        val cleanSubtitle = subtitle.trim().ifBlank { null }
+        val cleanDesc = description.trim()
+        val cleanThumb = thumbnailUrl?.trim()?.ifBlank { null }
+        val cleanInstructor = instructorName.trim().ifBlank { "Course Hub Faculty" }
+        val resolvedType = if (structureType == "multi_subject") "multi_subject" else "single_subject"
+
+        // Direct Supabase PostgREST write first (~150ms vs 3-5s Vercel cold start)
+        val directResult = runCatching {
+            if (id != null) {
+                val updated = supabase.postgrest["courses"].update({
+                    set("title", cleanTitle)
+                    set("subtitle", cleanSubtitle)
+                    set("description", cleanDesc)
+                    set("thumbnail_url", cleanThumb)
+                    set("price", price)
+                    set("instructor_name", cleanInstructor)
+                    set("level", level)
+                    set("publication_status", "published")
+                    set("structure_type", resolvedType)
+                }) {
+                    select()
+                    filter { eq("id", id) }
+                }.decodeList<CourseDto>()
+                if (updated.isEmpty()) error("RLS blocked direct course update")
+                id
+            } else {
+                val slugBase = cleanTitle.lowercase()
+                    .replace(Regex("""[^a-z0-9]+"""), "-")
+                    .trim('-')
+                    .ifBlank { "course" }
+                val uniqueSlug = "$slugBase-${System.currentTimeMillis().toString().takeLast(5)}"
+                val inserted = supabase.postgrest["courses"].insert(
+                    buildJsonObject {
+                        put("slug", uniqueSlug)
+                        put("title", cleanTitle)
+                        if (cleanSubtitle != null) put("subtitle", cleanSubtitle)
+                        put("description", cleanDesc)
+                        if (cleanThumb != null) put("thumbnail_url", cleanThumb)
+                        put("price", price)
+                        put("instructor_name", cleanInstructor)
+                        put("level", level)
+                        put("publication_status", "published")
+                        put("structure_type", resolvedType)
+                    }
+                ) {
+                    select()
+                }.decodeSingleOrNull<CourseDto>()
+                    ?: error("RLS blocked direct course insert")
+                inserted.id
+            }
+        }
+
+        if (directResult.isSuccess) {
+            return@runCatching directResult.getOrNull()
+        }
+
+        // Fallback to Vercel API if RLS blocks direct write
         api.performCourseAction(
             AdminCourseActionRequest(
                 entity = "course",
                 id = id,
-                title = title.trim(),
-                subtitle = subtitle.trim().ifBlank { null },
-                description = description.trim(),
-                thumbnail_url = thumbnailUrl?.trim()?.ifBlank { null },
+                title = cleanTitle,
+                subtitle = cleanSubtitle,
+                description = cleanDesc,
+                thumbnail_url = cleanThumb,
                 price = price,
-                instructor_name = instructorName.trim().ifBlank { "Course Hub Faculty" },
+                instructor_name = cleanInstructor,
                 level = level,
                 publication_status = "published"
             )
         )
-        val resolvedType = if (structureType == "multi_subject") "multi_subject" else "single_subject"
         runCatching {
-            if (id != null) {
+            val targetId = id ?: supabase.postgrest["courses"]
+                .select {
+                    filter { eq("title", cleanTitle) }
+                    order("created_at", Order.DESCENDING)
+                }
+                .decodeList<CourseDto>()
+                .firstOrNull()?.id
+            if (targetId != null) {
                 supabase.postgrest["courses"].update({
                     set("structure_type", resolvedType)
                 }) {
-                    filter { eq("id", id) }
-                }
-            } else {
-                val latest = supabase.postgrest["courses"]
-                    .select {
-                        filter { eq("title", title.trim()) }
-                        order("created_at", Order.DESCENDING)
-                    }
-                    .decodeList<CourseDto>()
-                    .firstOrNull()
-                if (latest != null) {
-                    supabase.postgrest["courses"].update({
-                        set("structure_type", resolvedType)
-                    }) {
-                        filter { eq("id", latest.id) }
-                    }
+                    filter { eq("id", targetId) }
                 }
             }
-        }
-        Unit
+            targetId
+        }.getOrNull()
     }
 
     suspend fun createSubject(courseId: String, title: String, sortOrder: Int): Result<Unit> = runCatching {
@@ -461,48 +535,7 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun deleteCourse(courseId: String): Result<Unit> = runCatching {
-        // 1. Delete all course documents from Supabase Storage ('course-documents')
-        runCatching {
-            val courseDocs = supabase.postgrest["documents"]
-                .select { filter { eq("course_id", courseId) } }
-                .decodeList<DocumentDto>()
-            val storagePaths = courseDocs.map { it.storagePath }.filter { it.isNotBlank() }
-            if (storagePaths.isNotEmpty()) {
-                supabase.storage.from("course-documents").delete(storagePaths)
-            }
-        }
-
-        // 2. Delete course thumbnail from Supabase Storage ('course-thumbnails')
-        runCatching {
-            val course = supabase.postgrest["courses"]
-                .select { filter { eq("id", courseId) } }
-                .decodeSingleOrNull<CourseDto>()
-            val thumbUrl = course?.thumbnailUrl
-            if (!thumbUrl.isNullOrBlank() && thumbUrl.contains("/course-thumbnails/")) {
-                val thumbPath = thumbUrl.substringAfter("/course-thumbnails/").substringBefore("?")
-                if (thumbPath.isNotBlank()) {
-                    supabase.storage.from("course-thumbnails").delete(listOf(thumbPath))
-                }
-            }
-        }
-
-        // 3. Delete course via API and ensure hard delete in Supabase DB
-        val apiRes = runCatching {
-            api.performCourseAction(AdminCourseActionRequest(entity = "delete_course", id = courseId))
-        }
-        if (apiRes.isFailure) {
-            supabase.postgrest["courses"].delete {
-                filter { eq("id", courseId) }
-            }
-        } else {
-            runCatching {
-                supabase.postgrest["courses"].delete {
-                    filter { eq("id", courseId) }
-                }
-            }
-        }
-
-        // 4. Immediately purge from local Room DB & offline cached files
+        // 1. Immediately purge local Room DB & offline cached files for instant UI feedback
         documentDao.getCourseDocumentsSnapshot(courseId).forEach { doc ->
             doc.localFilePath?.let { path -> runCatching { File(path).delete() } }
         }
@@ -510,11 +543,62 @@ class AdminRepository @Inject constructor(
         bookmarkDao.deleteBookmarksByCourseId(courseId)
         courseDao.deleteLessonsByCourseId(courseId)
         courseDao.deleteCourseById(courseId)
+
+        // 2. Clean up Storage files in parallel before deleting DB rows
+        coroutineScope {
+            val docsClean = async {
+                runCatching {
+                    val courseDocs = supabase.postgrest["documents"]
+                        .select { filter { eq("course_id", courseId) } }
+                        .decodeList<DocumentDto>()
+                    val storagePaths = courseDocs.map { it.storagePath }.filter { it.isNotBlank() }
+                    if (storagePaths.isNotEmpty()) {
+                        supabase.storage.from("course-documents").delete(storagePaths)
+                    }
+                }
+            }
+            val thumbClean = async {
+                runCatching {
+                    val course = supabase.postgrest["courses"]
+                        .select { filter { eq("id", courseId) } }
+                        .decodeSingleOrNull<CourseDto>()
+                    val thumbUrl = course?.thumbnailUrl
+                    if (!thumbUrl.isNullOrBlank() && thumbUrl.contains("/course-thumbnails/")) {
+                        val thumbPath = thumbUrl.substringAfter("/course-thumbnails/").substringBefore("?")
+                        if (thumbPath.isNotBlank()) {
+                            supabase.storage.from("course-thumbnails").delete(listOf(thumbPath))
+                        }
+                    }
+                }
+            }
+            docsClean.await()
+            thumbClean.await()
+        }
+
+        // 3. Direct hard delete in Supabase DB first (~150ms); verify row actually deleted (RLS can silently return 0 rows)
+        val deletedDirectly = runCatching {
+            val deletedRows = supabase.postgrest["courses"].delete {
+                select()
+                filter { eq("id", courseId) }
+            }.decodeList<CourseDto>()
+            deletedRows.isNotEmpty()
+        }.getOrDefault(false)
+        if (!deletedDirectly) {
+            api.performCourseAction(AdminCourseActionRequest(entity = "delete_course", id = courseId))
+        }
         Unit
     }
 
     suspend fun getEnrollments(): Result<List<EnrollmentDto>> = runCatching {
-        api.getAdminEnrollments().enrollments
+        runCatching {
+            supabase.postgrest["enrollments"]
+                .select(Columns.raw("*, profiles:user_id(id, full_name, email, status), courses:course_id(id, title, slug, thumbnail_url, price, currency)")) {
+                    order("created_at", Order.DESCENDING)
+                }
+                .decodeList<EnrollmentDto>()
+        }.getOrElse {
+            api.getAdminEnrollments().enrollments
+        }
     }
 
     suspend fun saveEnrollment(req: AdminEnrollmentRequest): Result<Unit> = runCatching {
@@ -523,7 +607,13 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun getDocuments(): Result<List<DocumentDto>> = runCatching {
-        api.getAdminDocuments().documents
+        runCatching {
+            supabase.postgrest["documents"]
+                .select { order("created_at", Order.DESCENDING) }
+                .decodeList<DocumentDto>()
+        }.getOrElse {
+            api.getAdminDocuments().documents
+        }
     }
 
     suspend fun uploadDocument(
@@ -594,7 +684,13 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun deleteDocument(docId: String): Result<Unit> = runCatching {
-        // 1. Delete actual file from Supabase Storage ('course-documents')
+        // 1. Purge local cache & offline file immediately
+        documentDao.getDocument(docId)?.localFilePath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        documentDao.deleteDocumentById(docId)
+
+        // 2. Delete actual file from Supabase Storage ('course-documents')
         runCatching {
             val doc = supabase.postgrest["documents"]
                 .select { filter { eq("id", docId) } }
@@ -605,19 +701,17 @@ class AdminRepository @Inject constructor(
             }
         }
 
-        // 2. Delete DB record
-        val apiResult = runCatching { api.deleteAdminDocument(DeleteDocumentRequest(docId)) }
-        if (apiResult.isFailure) {
-            supabase.postgrest["documents"].delete {
+        // 3. Direct DB delete first (~150ms); verify row actually deleted before skipping API fallback
+        val deletedDirectly = runCatching {
+            val deletedRows = supabase.postgrest["documents"].delete {
+                select()
                 filter { eq("id", docId) }
-            }
+            }.decodeList<DocumentDto>()
+            deletedRows.isNotEmpty()
+        }.getOrDefault(false)
+        if (!deletedDirectly) {
+            api.deleteAdminDocument(DeleteDocumentRequest(docId))
         }
-
-        // 3. Purge local cache & offline file immediately
-        documentDao.getDocument(docId)?.localFilePath?.let { path ->
-            runCatching { File(path).delete() }
-        }
-        documentDao.deleteDocumentById(docId)
         Unit
     }
 

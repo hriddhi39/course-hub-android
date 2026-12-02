@@ -28,7 +28,6 @@ import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.coursehub.hriddhi.lms.core.database.CachedMessageEntity
 import com.coursehub.hriddhi.lms.core.designsystem.*
-import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.ChatRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -53,6 +52,9 @@ class ChatViewModel @Inject constructor(
 
     private val _isUploading = MutableStateFlow(false)
     val isUploading: StateFlow<Boolean> = _isUploading.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -138,6 +140,20 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun refreshMessages() {
+        val convId = _conversationId.value ?: return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            chatRepository.loadMessagesPage(convId)
+                .onSuccess {
+                    _hasMoreOlder.value = it
+                    authRepository.emitToast("Chat refreshed ✓")
+                }
+                .onFailure { _error.value = it.message }
+            _isRefreshing.value = false
+        }
+    }
+
     fun retry(msg: CachedMessageEntity) {
         viewModelScope.launch { chatRepository.retryFailedMessage(msg) }
     }
@@ -152,12 +168,11 @@ fun DirectChatScreen(
 ) {
     val session by viewModel.session.collectAsState()
 
-    // Admins can take screenshots; non-admin students have privacy protection enabled
-    SecureScreenEffect(enabled = session?.isAdmin != true)
     val messages by viewModel.messages.collectAsState()
     val hasMore by viewModel.hasMoreOlder.collectAsState()
     val draft by viewModel.draft.collectAsState()
     val uploading by viewModel.isUploading.collectAsState()
+    val refreshing by viewModel.isRefreshing.collectAsState()
     val error by viewModel.error.collectAsState()
     val glass = LocalGlassColors.current
     val listState = rememberLazyListState()
@@ -201,6 +216,10 @@ fun DirectChatScreen(
                 Text(peerTitle, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                 Text("Real-time encrypted channel", fontSize = 11.sp, color = CourseHubPalette.AuroraLime)
             }
+            AnimatedRefreshButton(
+                isRefreshing = refreshing,
+                onClick = { viewModel.refreshMessages() }
+            )
         }
 
         error?.let {

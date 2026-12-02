@@ -17,21 +17,39 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.coursehub.hriddhi.lms.core.database.CachedNotificationEntity
 import com.coursehub.hriddhi.lms.core.designsystem.*
+import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.StudentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class NotificationsViewModel @Inject constructor(
+    private val authRepository: AuthRepository,
     private val studentRepository: StudentRepository
 ) : ViewModel() {
     val notifications: StateFlow<List<CachedNotificationEntity>> =
         studentRepository.observeNotifications()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    fun refresh() {
+        val uid = authRepository.sessionState.value?.userId ?: return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            studentRepository.refreshDashboardData(uid)
+                .onSuccess { authRepository.emitToast("Notifications refreshed ✓") }
+                .onFailure { authRepository.emitToast("Refresh failed: ${it.message}", isError = true) }
+            _isRefreshing.value = false
+        }
+    }
 
     fun markRead(id: String) {
         viewModelScope.launch { studentRepository.markNotificationRead(id) }
@@ -45,6 +63,7 @@ fun NotificationsScreen(
     viewModel: NotificationsViewModel = hiltViewModel()
 ) {
     val itemsList by viewModel.notifications.collectAsState()
+    val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
 
     LazyColumn(
@@ -53,11 +72,23 @@ fun NotificationsScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
                 }
-                Text("Notifications", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
+                Text(
+                    "Notifications",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = glass.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                AnimatedRefreshButton(
+                    isRefreshing = refreshing,
+                    onClick = { viewModel.refresh() }
+                )
             }
         }
         if (itemsList.isEmpty()) {

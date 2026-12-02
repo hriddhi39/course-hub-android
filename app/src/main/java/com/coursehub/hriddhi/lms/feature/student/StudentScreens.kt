@@ -39,7 +39,6 @@ import com.coursehub.hriddhi.lms.core.database.*
 import com.coursehub.hriddhi.lms.core.designsystem.*
 import com.coursehub.hriddhi.lms.core.media.CourseVideoPlayer
 import com.coursehub.hriddhi.lms.core.media.YouTubeUtils
-import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
 import com.coursehub.hriddhi.lms.data.model.StudentNoteDto
 import com.coursehub.hriddhi.lms.data.model.UserSessionState
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
@@ -287,7 +286,7 @@ fun StudentDashboardScreen(
                 ) {
                     if (session?.isAdmin == true) {
                         GlassBadge(
-                            text = if (session?.isSuperAdmin == true) "Super Admin" else "Admin",
+                            text = session?.primaryRoleLabel ?: "Admin",
                             color = CourseHubPalette.AuroraViolet,
                             modifier = Modifier.clickable {
                                 triggerHaptic(HapticFeedbackType.TextHandleMove)
@@ -620,6 +619,7 @@ fun MyCoursesScreen(
     viewModel: StudentViewModel = hiltViewModel()
 ) {
     val allCourses by viewModel.allCourses.collectAsState()
+    val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
     val active = remember(allCourses) { allCourses.filter { it.isEnrolled && it.progressPercent < 100.0 } }
     val completed = remember(allCourses) { allCourses.filter { it.isEnrolled && it.progressPercent >= 100.0 } }
@@ -631,14 +631,21 @@ fun MyCoursesScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("My Courses", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
                     Text("Independent verified enrollment access", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                 }
+                AnimatedRefreshButton(
+                    isRefreshing = refreshing,
+                    onClick = { viewModel.refresh(showToast = true) }
+                )
             }
         }
         item { Text("Active Courses (${active.size})", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary) }
@@ -849,8 +856,6 @@ fun CourseDetailAndClassroomScreen(
     val session by viewModel.session.collectAsState()
     val triggerHaptic = rememberSafeHaptic()
 
-    // Admins can take screenshots; non-admin students have privacy protection enabled
-    SecureScreenEffect(enabled = session?.isAdmin != true)
     val courses by viewModel.allCourses.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
     val course = remember(courses, courseId) { courses.firstOrNull { it.id == courseId } }

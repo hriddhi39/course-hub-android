@@ -14,12 +14,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.coursehub.hriddhi.lms.core.designsystem.*
-import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
 import com.coursehub.hriddhi.lms.data.model.*
 import com.coursehub.hriddhi.lms.data.repository.AdminRepository
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -50,22 +51,26 @@ class SuperAdminViewModel @Inject constructor(
     fun loadAll(showToast: Boolean = false) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
-            val users = adminRepository.getStudents().getOrDefault(emptyList())
-            adminRepository.getAuditLogs()
-                .onSuccess { res ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            students = users,
-                            auditLogs = res.logs,
-                            securityEvents = res.securityEvents
-                        )
+            coroutineScope {
+                val usersDef = async { adminRepository.getStudents().getOrDefault(emptyList()) }
+                val logsDef = async { adminRepository.getAuditLogs() }
+                val users = usersDef.await()
+                logsDef.await()
+                    .onSuccess { res ->
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                students = users,
+                                auditLogs = res.logs,
+                                securityEvents = res.securityEvents
+                            )
+                        }
+                        if (showToast) authRepository.emitToast("Audit & roles refreshed ✓")
                     }
-                    if (showToast) authRepository.emitToast("Audit & roles refreshed ✓")
-                }
-                .onFailure { e ->
-                    _uiState.update { it.copy(isLoading = false, students = users, error = e.message) }
-                }
+                    .onFailure { e ->
+                        _uiState.update { it.copy(isLoading = false, students = users, error = e.message) }
+                    }
+            }
         }
     }
 
@@ -107,7 +112,6 @@ fun SuperAdminScreen(
     viewModel: SuperAdminViewModel = hiltViewModel()
 ) {
     // Super Admins are allowed to take screenshots
-    SecureScreenEffect(enabled = false)
 
     val session by viewModel.session.collectAsState()
     val state by viewModel.uiState.collectAsState()

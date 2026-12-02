@@ -3,6 +3,7 @@ package com.coursehub.hriddhi.lms.core.designsystem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -83,13 +85,109 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.sin
 
+private class TouchRipplePulse(
+    val origin: Offset,
+    val progress: Animatable<Float, AnimationVector1D> = Animatable(0f)
+)
+
 /**
- * Bucket-Water Surface Wave Modifier (damped standing/traveling wave like touching water in a bucket):
- * - No expanding circle/ring spreading across the surface.
- * - Creates a gentle, damped wave surge & specular water shimmer around the touch point that quickly settles.
- * - Zero recomposition during animation (reads Animatable strictly inside drawWithContent).
- * - Non-consuming pointerInput so scrolling and horizontal swiping stay 100% fluid.
- * - Disabled automatically when LocalReducedMotion.current is true.
+ * Global Apple / Linear minimal circular water-drop ripple layer.
+ * - Captures down events on PointerEventPass.Initial without consuming them,
+ *   so scrolling, swiping, buttons, sliders, and WebViews stay 100% responsive.
+ * - Renders a crisp, subtle translucent glass ring + delicate specular glow
+ *   right at the touch point and vanishes smoothly in 360ms (zero horizontal lines).
+ * - GPU-only drawWithContent, respects LocalReducedMotion.
+ */
+fun Modifier.globalLiquidTouchRipple(): Modifier = composed {
+    val reducedMotion = LocalReducedMotion.current
+    val glass = LocalGlassColors.current
+    if (reducedMotion) return@composed this
+
+    val scope = rememberCoroutineScope()
+    val ripples = remember { mutableStateListOf<TouchRipplePulse>() }
+    val primaryTint = glass.accentPrimary
+    val specularColor = if (glass.isDark) Color.White else glass.accentPrimary
+
+    this
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = PointerEventPass.Initial
+                )
+                val pulse = TouchRipplePulse(origin = down.position)
+                if (ripples.size >= 5) {
+                    ripples.removeAt(0)
+                }
+                ripples.add(pulse)
+                scope.launch {
+                    try {
+                        pulse.progress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                        )
+                    } finally {
+                        ripples.remove(pulse)
+                    }
+                }
+            }
+        }
+        .drawWithContent {
+            drawContent()
+            if (ripples.isNotEmpty()) {
+                val minRadius = 5.dp.toPx()
+                val maxRadius = 54.dp.toPx()
+                val maxStroke = 1.6.dp.toPx()
+
+                for (i in 0 until ripples.size) {
+                    val pulse = ripples[i]
+                    val p = pulse.progress.value
+                    if (p <= 0.001f || p >= 0.999f) continue
+
+                    val fade = (1f - p) * (1f - p)
+                    val radius = minRadius + (maxRadius - minRadius) * p
+
+                    // Soft radial glass-refraction droplet glow (vanishes fast)
+                    val glowAlpha = (fade * 0.16f).coerceIn(0f, 0.18f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                primaryTint.copy(alpha = glowAlpha),
+                                specularColor.copy(alpha = glowAlpha * 0.35f),
+                                Color.Transparent
+                            ),
+                            center = pulse.origin,
+                            radius = radius
+                        ),
+                        center = pulse.origin,
+                        radius = radius
+                    )
+
+                    // Crisp minimal outer circular water-drop ring
+                    val ringAlpha = (fade * 0.44f).coerceIn(0f, 0.46f)
+                    val strokePx = (maxStroke * (0.45f + 0.55f * (1f - p))).coerceAtLeast(0.75f)
+                    drawCircle(
+                        color = specularColor.copy(alpha = ringAlpha),
+                        radius = radius,
+                        center = pulse.origin,
+                        style = Stroke(width = strokePx)
+                    )
+
+                    // Subtle accent tint rim inside the ring
+                    drawCircle(
+                        color = primaryTint.copy(alpha = (fade * 0.30f).coerceIn(0f, 0.32f)),
+                        radius = (radius - strokePx).coerceAtLeast(1f),
+                        center = pulse.origin,
+                        style = Stroke(width = (strokePx * 0.65f).coerceAtLeast(0.5f))
+                    )
+                }
+            }
+        }
+}
+
+/**
+ * Kept as a clean pass-through because LiquidAmbientBackground applies
+ * globalLiquidTouchRipple() uniformly across the entire app without double-drawing.
  */
 fun Modifier.waterDropletRipple(
     enabled: Boolean = true,
@@ -223,6 +321,7 @@ fun LiquidAmbientBackground(
         modifier = modifier
             .fillMaxSize()
             .background(glass.baseBg)
+            .globalLiquidTouchRipple()
     ) {
         AmbientLiquidAuraLayer()
         content()
@@ -485,25 +584,49 @@ fun AnimatedRefreshButton(
     tint: Color = LocalGlassColors.current.accentPrimary
 ) {
     val triggerHaptic = rememberSafeHaptic()
-    val reducedMotion = LocalReducedMotion.current
+    val rotation = remember { Animatable(0f) }
+    var tapCount by remember { mutableIntStateOf(0) }
 
-    val angleState: State<Float> = if (reducedMotion || !isRefreshing) {
-        remember { mutableFloatStateOf(0f) }
-    } else {
-        val transition = rememberInfiniteTransition(label = "refreshSpin")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 850, easing = LinearEasing)
-            ),
-            label = "refreshAngle"
-        )
+    LaunchedEffect(isRefreshing, tapCount) {
+        if (isRefreshing) {
+            while (true) {
+                val start = rotation.value % 360f
+                rotation.snapTo(start)
+                rotation.animateTo(
+                    targetValue = start + 360f,
+                    animationSpec = tween(durationMillis = 680, easing = LinearEasing)
+                )
+            }
+        } else if (tapCount > 0) {
+            val current = rotation.value % 360f
+            val target = 360f
+            rotation.snapTo(current)
+            val remainingFrac = ((target - current) / 360f).coerceIn(0.25f, 1f)
+            rotation.animateTo(
+                targetValue = target,
+                animationSpec = tween(
+                    durationMillis = (520 * remainingFrac).toInt().coerceAtLeast(180),
+                    easing = FastOutSlowInEasing
+                )
+            )
+            rotation.snapTo(0f)
+        } else {
+            val current = rotation.value % 360f
+            if (current > 1f) {
+                rotation.snapTo(current)
+                rotation.animateTo(
+                    targetValue = 360f,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                )
+            }
+            rotation.snapTo(0f)
+        }
     }
 
     IconButton(
         onClick = {
             triggerHaptic(HapticFeedbackType.TextHandleMove)
+            tapCount++
             onClick()
         }
     ) {
@@ -512,7 +635,7 @@ fun AnimatedRefreshButton(
             contentDescription = "Refresh",
             tint = tint,
             modifier = Modifier.graphicsLayer {
-                rotationZ = if (isRefreshing && !reducedMotion) angleState.value else 0f
+                rotationZ = rotation.value
             }
         )
     }
