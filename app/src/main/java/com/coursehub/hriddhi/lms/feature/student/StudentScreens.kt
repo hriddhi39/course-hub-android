@@ -242,34 +242,45 @@ fun StudentDashboardScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    PrismaticAvatarRing(
-                        initials = profile?.fullName?.ifBlank { profile.email } ?: "CH",
-                        size = 50.dp
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "STUDENT WORKSPACE • ID ${(session?.userId ?: "").take(8).uppercase()}",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CourseHubPalette.AuroraLime
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        PrismaticAvatarRing(
+                            initials = profile?.fullName?.ifBlank { profile.email } ?: "CH",
+                            size = 48.dp
                         )
-                        Text(
-                            text = "Welcome back, ${profile?.fullName?.ifBlank { profile.email } ?: "Learner"}",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = glass.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "STUDENT WORKSPACE • ID ${(session?.userId ?: "").take(8).uppercase()}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CourseHubPalette.AuroraLime,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Welcome back, ${profile?.fullName?.ifBlank { profile.email } ?: "Learner"}",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = glass.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     if (session?.isAdmin == true) {
                         GlassBadge(
                             text = if (session?.isSuperAdmin == true) "Super Admin" else "Admin",
@@ -279,33 +290,47 @@ fun StudentDashboardScreen(
                                 onOpenAdmin()
                             }
                         )
+                    } else {
+                        GlassBadge(
+                            text = "Student Portal",
+                            color = glass.accentPrimary
+                        )
                     }
-                    if (onTogglePrivacyBlur != null) {
-                        IconButton(onClick = {
-                            triggerHaptic(HapticFeedbackType.TextHandleMove)
-                            onTogglePrivacyBlur()
-                        }) {
-                            Icon(
-                                imageVector = if (privacyBlur) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Toggle Privacy Blur",
-                                tint = if (privacyBlur) CourseHubPalette.AuroraAmber else glass.textSecondary
-                            )
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (onTogglePrivacyBlur != null) {
+                            IconButton(
+                                onClick = {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    onTogglePrivacyBlur()
+                                },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (privacyBlur) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "Toggle Privacy Blur",
+                                    tint = if (privacyBlur) CourseHubPalette.AuroraAmber else glass.textSecondary
+                                )
+                            }
                         }
-                    }
-                    IconButton(onClick = {
-                        triggerHaptic(HapticFeedbackType.TextHandleMove)
-                        onOpenNotifications()
-                    }) {
-                        BadgedBox(badge = {
-                            if (unreadNotifs > 0) Badge { Text("$unreadNotifs") }
-                        }) {
-                            Icon(Icons.Rounded.Notifications, contentDescription = "Notifications", tint = glass.textPrimary)
+                        IconButton(
+                            onClick = {
+                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                onOpenNotifications()
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            BadgedBox(badge = {
+                                if (unreadNotifs > 0) Badge { Text("$unreadNotifs") }
+                            }) {
+                                Icon(Icons.Rounded.Notifications, contentDescription = "Notifications", tint = glass.textPrimary)
+                            }
                         }
+                        AnimatedRefreshButton(
+                            isRefreshing = refreshing,
+                            onClick = { viewModel.refresh(showToast = true) }
+                        )
                     }
-                    AnimatedRefreshButton(
-                        isRefreshing = refreshing,
-                        onClick = { viewModel.refresh(showToast = true) }
-                    )
                 }
             }
         }

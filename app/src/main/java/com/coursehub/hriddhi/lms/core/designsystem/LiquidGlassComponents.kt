@@ -57,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -76,9 +77,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.sin
 
+/**
+ * Bucket-Water Surface Wave Modifier (damped standing/traveling wave like touching water in a bucket):
+ * - No expanding circle/ring spreading across the surface.
+ * - Creates a gentle, damped wave surge & specular water shimmer around the touch point that quickly settles.
+ * - Zero recomposition during animation (reads Animatable strictly inside drawWithContent).
+ * - Non-consuming pointerInput so scrolling and horizontal swiping stay 100% fluid.
+ * - Disabled automatically when LocalReducedMotion.current is true.
+ */
 fun Modifier.waterDropletRipple(
     enabled: Boolean = true,
     rippleTint: Color? = null
@@ -88,9 +99,8 @@ fun Modifier.waterDropletRipple(
     if (!enabled || reducedMotion) return@composed this
 
     val scope = rememberCoroutineScope()
-    val touchSpotState = remember { mutableStateOf<Offset?>(null) }
-    val rippleOriginState = remember { mutableStateOf<Offset?>(null) }
-    val rippleAnim = remember { Animatable(0f) }
+    val touchOriginState = remember { mutableStateOf<Offset?>(null) }
+    val waveAnim = remember { Animatable(0f) }
     val primaryTint = rippleTint ?: glass.accentPrimary
     val secondaryTint = glass.accentSecondary
 
@@ -98,64 +108,61 @@ fun Modifier.waterDropletRipple(
         .drawWithContent {
             drawContent()
 
-            val spot = touchSpotState.value
-            if (spot != null) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            primaryTint.copy(alpha = 0.26f),
-                            secondaryTint.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        center = spot,
-                        radius = size.maxDimension * 0.56f
-                    ),
-                    center = spot,
-                    radius = size.maxDimension * 0.56f
-                )
-            }
-
-            val origin = rippleOriginState.value
-            val p = rippleAnim.value
+            val origin = touchOriginState.value
+            val p = waveAnim.value
             if (origin != null && p > 0.001f && p < 0.999f) {
-                val maxR = size.maxDimension * 0.82f
-                val fade = (1f - p).coerceIn(0f, 1f)
+                val w = size.width
+                val h = size.height
+                if (w > 1f && h > 1f) {
+                    // Damped harmonic wave like water sloshing gently after a hand touches a bucket
+                    val envelope = exp(-p * 3.4f) * (1f - p)
+                    val phase = p * PI.toFloat() * 3.5f
+                    val waveAmpPx = (5.5.dp.toPx() * envelope).coerceAtLeast(0.4f)
 
-                val flashAlpha = fade * fade * 0.24f
-                val flashRadius = (maxR * 0.42f * (0.35f + p)).coerceAtLeast(12f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = flashAlpha),
-                            primaryTint.copy(alpha = flashAlpha * 0.85f),
-                            Color.Transparent
+                    val steps = 28
+                    val dx = w / steps.toFloat()
+                    val centerNormX = (origin.x / w).coerceIn(0f, 1f)
+                    val wavePath = Path()
+
+                    for (i in 0..steps) {
+                        val x = i * dx
+                        val normX = i / steps.toFloat()
+                        // Spatial decay away from touch X so it feels like a localized water wave/slosh
+                        val distFromTouch = kotlin.math.abs(normX - centerNormX)
+                        val spatialFalloff = exp(-distFromTouch * 3.2f)
+                        val yOffset = sin(phase - distFromTouch * 7.5f) * waveAmpPx * spatialFalloff
+                        val baseY = (origin.y + yOffset).coerceIn(4f, (h - 4f).coerceAtLeast(4f))
+                        if (i == 0) wavePath.moveTo(x, baseY)
+                        else wavePath.lineTo(x, baseY)
+                    }
+
+                    // Soft water-surface sheen band along the wave
+                    drawPath(
+                        path = wavePath,
+                        color = Color.White.copy(alpha = (envelope * 0.42f).coerceIn(0f, 0.45f)),
+                        style = Stroke(width = (2.2.dp.toPx() * (0.65f + 0.5f * cos(phase))).coerceAtLeast(0.9f))
+                    )
+                    drawPath(
+                        path = wavePath,
+                        color = primaryTint.copy(alpha = (envelope * 0.36f).coerceIn(0f, 0.4f)),
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+
+                    // Gentle localized liquid light-shimmer pocket where hand touched water
+                    val glowAlpha = (envelope * 0.24f).coerceIn(0f, 0.26f)
+                    val glowR = (size.minDimension * 0.48f).coerceAtLeast(16f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                primaryTint.copy(alpha = glowAlpha),
+                                secondaryTint.copy(alpha = glowAlpha * 0.45f),
+                                Color.Transparent
+                            ),
+                            center = origin,
+                            radius = glowR
                         ),
                         center = origin,
-                        radius = flashRadius
-                    ),
-                    center = origin,
-                    radius = flashRadius
-                )
-
-                val r1 = (maxR * p).coerceAtLeast(4f)
-                val stroke1 = (3.0.dp.toPx() * (1f - p * 0.65f)).coerceAtLeast(1f)
-                drawCircle(
-                    color = primaryTint.copy(alpha = fade * 0.52f),
-                    radius = r1,
-                    center = origin,
-                    style = Stroke(width = stroke1)
-                )
-
-                val p2 = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                if (p2 > 0.01f) {
-                    val fade2 = (1f - p2).coerceIn(0f, 1f)
-                    val r2 = (maxR * 0.68f * p2).coerceAtLeast(3f)
-                    val stroke2 = (1.8.dp.toPx() * (1f - p2 * 0.55f)).coerceAtLeast(0.8f)
-                    drawCircle(
-                        color = Color.White.copy(alpha = fade2 * 0.44f),
-                        radius = r2,
-                        center = origin,
-                        style = Stroke(width = stroke2)
+                        radius = glowR
                     )
                 }
             }
@@ -163,18 +170,15 @@ fun Modifier.waterDropletRipple(
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val pos = down.position
-                touchSpotState.value = pos
-                rippleOriginState.value = pos
+                touchOriginState.value = down.position
                 scope.launch {
-                    rippleAnim.snapTo(0f)
-                    rippleAnim.animateTo(
+                    waveAnim.snapTo(0f)
+                    waveAnim.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
                     )
                 }
                 waitForUpOrCancellation()
-                touchSpotState.value = null
             }
         }
 }
@@ -372,7 +376,6 @@ fun LiquidDropletSwitch(
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
     val triggerHaptic = rememberSafeHaptic()
-    val scope = rememberCoroutineScope()
 
     val fraction by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
@@ -382,7 +385,6 @@ fun LiquidDropletSwitch(
         ),
         label = "dropletSwitchFraction"
     )
-    val rippleAnim = remember { Animatable(0f) }
 
     val trackColor by animateColorAsState(
         targetValue = if (checked) {
@@ -410,12 +412,6 @@ fun LiquidDropletSwitch(
                 indication = null
             ) {
                 triggerHaptic(HapticFeedbackType.TextHandleMove)
-                if (!reducedMotion) {
-                    scope.launch {
-                        rippleAnim.snapTo(0f)
-                        rippleAnim.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
-                    }
-                }
                 onCheckedChange(!checked)
             }
     ) {
@@ -458,18 +454,6 @@ fun LiquidDropletSwitch(
             val motionWave = if (reducedMotion) 0f else sin(clampedF * PI.toFloat()).coerceAtLeast(0f)
             val rx = baseRadius * (1f + motionWave * 0.34f)
             val ry = baseRadius * (1f - motionWave * 0.14f)
-
-            val rp = rippleAnim.value
-            if (!reducedMotion && rp > 0.001f && rp < 0.999f) {
-                val rFade = (1f - rp).coerceIn(0f, 1f)
-                val ringR = baseRadius * (1.0f + rp * 1.35f)
-                drawCircle(
-                    color = (if (checked) glass.accentPrimary else Color.White).copy(alpha = rFade * 0.60f),
-                    radius = ringR,
-                    center = Offset(centerX, centerY),
-                    style = Stroke(width = (2.2.dp.toPx() * (1f - rp * 0.5f)).coerceAtLeast(0.8f))
-                )
-            }
 
             val thumbLeft = centerX - rx
             val thumbTop = centerY - ry
@@ -1168,7 +1152,6 @@ fun GlassFloatingNavBar(
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
     val triggerHaptic = rememberSafeHaptic()
-    val scope = rememberCoroutineScope()
     val count = items.size.coerceAtLeast(1)
 
     val animatedIndex by animateFloatAsState(
@@ -1180,9 +1163,6 @@ fun GlassFloatingNavBar(
         label = "liquidNavPos"
     )
     val effectivePos = if (reducedMotion) selectedIndex.toFloat() else (pageOffset ?: animatedIndex).coerceIn(0f, (count - 1).toFloat())
-
-    val navRippleAnim = remember { Animatable(0f) }
-    var navRippleIndex by remember { mutableIntStateOf(selectedIndex) }
 
     val navBgBrush = remember(glass) {
         Brush.verticalGradient(
@@ -1258,19 +1238,6 @@ fun GlassFloatingNavBar(
                     cornerRadius = cr,
                     style = Stroke(width = 1.dp.toPx())
                 )
-
-                val rp = navRippleAnim.value
-                if (!reducedMotion && rp > 0.001f && rp < 0.999f) {
-                    val rippleCx = (navRippleIndex + 0.5f) * slotW
-                    val rippleCy = size.height / 2f
-                    val rFade = (1f - rp).coerceIn(0f, 1f)
-                    drawCircle(
-                        color = glass.accentPrimary.copy(alpha = rFade * 0.55f),
-                        radius = (slotW * 0.65f * rp).coerceAtLeast(4f),
-                        center = Offset(rippleCx, rippleCy),
-                        style = Stroke(width = (2.dp.toPx() * (1f - rp * 0.6f)).coerceAtLeast(0.8f))
-                    )
-                }
             }
 
             Row(
@@ -1304,13 +1271,6 @@ fun GlassFloatingNavBar(
                                 indication = null
                             ) {
                                 triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                if (!reducedMotion) {
-                                    navRippleIndex = index
-                                    scope.launch {
-                                        navRippleAnim.snapTo(0f)
-                                        navRippleAnim.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
-                                    }
-                                }
                                 if (!selected) {
                                     onSelectIndex(index)
                                 }
