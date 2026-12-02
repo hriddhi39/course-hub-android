@@ -2317,12 +2317,10 @@ fun AdminCourseCurriculumScreen(
             // LEVEL 2 (OR LEVEL 1 FOR SINGLE-SUBJECT): CHAPTERS LIST
             // =========================================================================
             else -> {
-                val visibleChapters = remember(courseModules, activeSubject?.id, isMultiSubject) {
-                    if (isMultiSubject && activeSubject != null) {
-                        courseModules.filter { it.subjectId == activeSubject.id }
-                    } else {
-                        courseModules
-                    }
+                val visibleChapters = if (isMultiSubject && activeSubject != null) {
+                    courseModules.filter { it.subjectId == activeSubject.id }
+                } else {
+                    courseModules
                 }
 
                 item {

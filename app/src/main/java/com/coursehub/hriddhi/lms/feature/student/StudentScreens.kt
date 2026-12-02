@@ -1439,17 +1439,19 @@ fun CourseDetailAndClassroomScreen(
                                     }
 
                                     // Quick Slide / PDF Icon Button per Lecture
-                                    if (hasAccess && !lesson.slideUrl.isNullOrBlank()) {
+                                    val lecSlideUrl = lesson.slideUrl
+                                    if (hasAccess && !lecSlideUrl.isNullOrBlank()) {
                                         IconButton(
-                                            onClick = { openExternalSlideUrl(lesson.slideUrl) },
+                                            onClick = { openExternalSlideUrl(lecSlideUrl) },
                                             modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(Icons.Rounded.Link, contentDescription = "Open Slide", tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
                                         }
                                     }
-                                    if (hasAccess && !lesson.documentId.isNullOrBlank()) {
+                                    val lecDocId = lesson.documentId
+                                    if (hasAccess && !lecDocId.isNullOrBlank()) {
                                         IconButton(
-                                            onClick = { onOpenDocument(lesson.documentId) },
+                                            onClick = { onOpenDocument(lecDocId) },
                                             modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(Icons.Rounded.PictureAsPdf, contentDescription = "View PDF", tint = CourseHubPalette.AuroraMint, modifier = Modifier.size(18.dp))
