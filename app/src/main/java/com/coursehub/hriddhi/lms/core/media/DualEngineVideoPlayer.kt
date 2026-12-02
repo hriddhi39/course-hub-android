@@ -2,6 +2,8 @@ package com.coursehub.hriddhi.lms.core.media
 
 import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
+import android.os.Build
+import android.view.WindowManager
 import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +74,8 @@ fun CourseVideoPlayer(
     onNext: (() -> Unit)? = null,
     focusMode: Boolean = false,
     onToggleFocusMode: (() -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     onPositionChanged: (Int) -> Unit,
     onLessonCompleted: () -> Unit,
     modifier: Modifier = Modifier
@@ -90,6 +95,8 @@ fun CourseVideoPlayer(
                 onNext = onNext,
                 focusMode = focusMode,
                 onToggleFocusMode = onToggleFocusMode,
+                isFullscreen = isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
                 onPositionChanged = onPositionChanged,
                 onCompleted = onLessonCompleted,
                 modifier = modifier
@@ -103,6 +110,8 @@ fun CourseVideoPlayer(
                 watermarkEmail = watermarkEmail,
                 watermarkUserId = watermarkUserId,
                 showWatermark = showWatermark,
+                isFullscreen = isFullscreen,
+                onToggleFullscreen = onToggleFullscreen,
                 onPositionChanged = onPositionChanged,
                 onCompleted = onLessonCompleted,
                 modifier = modifier
@@ -262,6 +271,8 @@ private fun YouTubeWebViewGlassPlayer(
     onNext: (() -> Unit)?,
     focusMode: Boolean,
     onToggleFocusMode: (() -> Unit)?,
+    isFullscreen: Boolean,
+    onToggleFullscreen: (() -> Unit)?,
     onPositionChanged: (Int) -> Unit,
     onCompleted: () -> Unit,
     modifier: Modifier = Modifier
@@ -280,7 +291,11 @@ private fun YouTubeWebViewGlassPlayer(
     var scrubbingSec by remember(videoId) { mutableStateOf<Float?>(null) }
     var durationSec by remember(videoId) { mutableFloatStateOf(1f) }
     var showHud by remember(videoId) { mutableStateOf(true) }
-    var isFullscreen by remember { mutableStateOf(false) }
+    var internalFullscreen by remember { mutableStateOf(false) }
+    val activeFullscreen = if (onToggleFullscreen != null) isFullscreen else internalFullscreen
+    val toggleFullscreen: () -> Unit = {
+        if (onToggleFullscreen != null) onToggleFullscreen() else internalFullscreen = !internalFullscreen
+    }
     var lastReportedSec by remember(videoId) { mutableIntStateOf(startPositionSeconds) }
     var speedIndex by remember(videoId) { mutableIntStateOf(2) }
 
@@ -304,12 +319,18 @@ private fun YouTubeWebViewGlassPlayer(
         }
     }
 
-    DisposableEffect(isFullscreen) {
+    DisposableEffect(activeFullscreen) {
         val activity = context.findActivity()
         if (activity != null) {
             runCatching {
-                val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-                if (isFullscreen) {
+                val window = activity.window
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (activeFullscreen) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val lp = window.attributes
+                        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        window.attributes = lp
+                    }
                     activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     controller.hide(WindowInsetsCompat.Type.systemBars())
                     controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -321,7 +342,7 @@ private fun YouTubeWebViewGlassPlayer(
         }
         onDispose {
             val act = context.findActivity()
-            if (act != null && isFullscreen) {
+            if (act != null && activeFullscreen) {
                 runCatching {
                     act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     WindowCompat.getInsetsController(act.window, act.window.decorView)
@@ -349,16 +370,19 @@ private fun YouTubeWebViewGlassPlayer(
     val displaySec = (scrubbingSec ?: currentSec).coerceIn(0f, safeMax)
     val baseOrigin = AppConfig.apiBaseUrl.ifBlank { "https://course-hub-one-opal.vercel.app/" }
 
+    val containerShape = if (activeFullscreen) RectangleShape else RoundedCornerShape(22.dp)
     Box(
         modifier = modifier
-            .fillMaxWidth()
             .then(
-                if (isFullscreen) Modifier.height(290.dp)
-                else Modifier.aspectRatio(16f / 9f)
+                if (activeFullscreen) Modifier.fillMaxSize()
+                else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             )
-            .clip(RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp))
+            .clip(containerShape)
             .background(Color.Black)
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp))
+            .then(
+                if (activeFullscreen) Modifier
+                else Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), containerShape)
+            )
     ) {
         if (playerError != null) {
             Column(
@@ -549,9 +573,9 @@ private fun YouTubeWebViewGlassPlayer(
                         )
                     }
                 }
-                IconButton(onClick = { isFullscreen = !isFullscreen }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = toggleFullscreen, modifier = Modifier.size(32.dp)) {
                     Icon(
-                        if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        if (activeFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                         contentDescription = "Fullscreen",
                         tint = Color.White
                     )
@@ -604,9 +628,9 @@ private fun YouTubeWebViewGlassPlayer(
                         }
                     }
                     Spacer(Modifier.width(4.dp))
-                    IconButton(onClick = { isFullscreen = !isFullscreen }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = toggleFullscreen, modifier = Modifier.size(34.dp)) {
                         Icon(
-                            if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            if (activeFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                             contentDescription = "Fullscreen",
                             tint = Color.White
                         )
@@ -719,6 +743,8 @@ private fun Media3DirectPlayer(
     watermarkEmail: String,
     watermarkUserId: String,
     showWatermark: Boolean,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     onPositionChanged: (Int) -> Unit,
     onCompleted: () -> Unit,
     modifier: Modifier = Modifier
@@ -765,13 +791,17 @@ private fun Media3DirectPlayer(
         }
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = if (isFullscreen) modifier.fillMaxSize().background(Color.Black) else modifier.fillMaxWidth()) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color.Black)
+            modifier = if (isFullscreen) {
+                Modifier.fillMaxSize().background(Color.Black)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.Black)
+            }
         ) {
             if (streamError != null) {
                 Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -796,13 +826,21 @@ private fun Media3DirectPlayer(
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Row(
-            horizontalArrangement = Arrangement.End,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            GlassBadge(
-                text = "Media3 • ${playbackSpeed}x",
+        if (!isFullscreen) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (onToggleFullscreen != null) {
+                    IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Fullscreen, contentDescription = "Fullscreen", tint = Color.White)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
+                GlassBadge(
+                    text = "Media3 • ${playbackSpeed}x",
                 color = CourseHubPalette.AuroraAqua,
                 modifier = Modifier.clickable {
                     playbackSpeed = when (playbackSpeed) {
@@ -814,6 +852,7 @@ private fun Media3DirectPlayer(
                     exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
                 }
             )
+            }
         }
     }
 }

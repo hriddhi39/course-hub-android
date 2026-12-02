@@ -2,6 +2,7 @@ package com.coursehub.hriddhi.lms.feature.student
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -665,7 +666,12 @@ fun CourseDetailAndClassroomScreen(
     var noteInput by remember { mutableStateOf("") }
     var currentPosSeconds by remember { mutableIntStateOf(0) }
     var focusMode by remember { mutableStateOf(false) }
+    var isVideoFullscreen by remember { mutableStateOf(false) }
     var showCertificateDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isVideoFullscreen) {
+        isVideoFullscreen = false
+    }
 
     LaunchedEffect(courseId) {
         viewModel.refreshCurriculum(courseId, showToast = false)
@@ -697,13 +703,21 @@ fun CourseDetailAndClassroomScreen(
         if (lessons.isEmpty()) YouTubeUtils.extractVideoId(course?.description) else null
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize().imePadding()
+    val canPlayActiveLesson = activeLesson != null && (hasAccess || activeLesson.isPreview) && !activeLesson.isLocked
+    val canPlayFallback = !canPlayActiveLesson && hasAccess && descriptionFallbackYtId != null
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (isVideoFullscreen) Modifier.background(Color.Black) else Modifier.imePadding())
     ) {
-        item(key = "header_$courseId") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!isVideoFullscreen) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
+            ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
                 }
@@ -729,11 +743,18 @@ fun CourseDetailAndClassroomScreen(
             }
         }
 
-        if (activeLesson != null && (hasAccess || activeLesson.isPreview) && !activeLesson.isLocked) {
-            item(key = "player_${activeLesson.id}") {
-                val ytId = YouTubeUtils.extractVideoId(activeLesson.youtubeVideoId)
-                    ?: YouTubeUtils.extractVideoId(activeLesson.youtubeUrl)
-                val directUrl = activeLesson.youtubeUrl?.takeIf { ytId == null && it.startsWith("https://") }
+        // Stable Video Player Slot outside LazyColumn: toggles edge-to-edge fullscreen without reloading video!
+        if (canPlayActiveLesson && activeLesson != null) {
+            val ytId = YouTubeUtils.extractVideoId(activeLesson.youtubeVideoId)
+                ?: YouTubeUtils.extractVideoId(activeLesson.youtubeUrl)
+            val directUrl = activeLesson.youtubeUrl?.takeIf { ytId == null && it.startsWith("https://") }
+            Box(
+                modifier = if (isVideoFullscreen) {
+                    Modifier.fillMaxSize().background(Color.Black)
+                } else {
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                }
+            ) {
                 CourseVideoPlayer(
                     youtubeVideoId = ytId,
                     directStreamUrl = directUrl,
@@ -755,6 +776,8 @@ fun CourseDetailAndClassroomScreen(
                     },
                     focusMode = focusMode,
                     onToggleFocusMode = { focusMode = !focusMode },
+                    isFullscreen = isVideoFullscreen,
+                    onToggleFullscreen = { isVideoFullscreen = !isVideoFullscreen },
                     onPositionChanged = { sec ->
                         currentPosSeconds = sec
                         if (hasAccess) {
@@ -765,10 +788,43 @@ fun CourseDetailAndClassroomScreen(
                         if (hasAccess) {
                             viewModel.syncProgress(courseId, activeLesson.id, currentPosSeconds, true)
                         }
-                    }
+                    },
+                    modifier = if (isVideoFullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
                 )
             }
-            item(key = "lesson_meta_${activeLesson.id}") {
+        } else if (canPlayFallback && descriptionFallbackYtId != null) {
+            Box(
+                modifier = if (isVideoFullscreen) {
+                    Modifier.fillMaxSize().background(Color.Black)
+                } else {
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                }
+            ) {
+                CourseVideoPlayer(
+                    youtubeVideoId = descriptionFallbackYtId,
+                    directStreamUrl = null,
+                    startPositionSeconds = 0,
+                    watermarkName = session?.profile?.fullName.orEmpty(),
+                    watermarkEmail = session?.profile?.email.orEmpty(),
+                    watermarkUserId = session?.userId.orEmpty(),
+                    showWatermark = session?.settings?.featureToggles?.dynamicWatermark != false,
+                    isFullscreen = isVideoFullscreen,
+                    onToggleFullscreen = { isVideoFullscreen = !isVideoFullscreen },
+                    onPositionChanged = {},
+                    onLessonCompleted = {},
+                    modifier = if (isVideoFullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        if (!isVideoFullscreen) {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                if (canPlayActiveLesson && activeLesson != null) {
+                    item(key = "lesson_meta_${activeLesson.id}") {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -816,20 +872,6 @@ fun CourseDetailAndClassroomScreen(
                         }
                     }
                 }
-            }
-        } else if (hasAccess && descriptionFallbackYtId != null) {
-            item(key = "desc_player_$courseId") {
-                CourseVideoPlayer(
-                    youtubeVideoId = descriptionFallbackYtId,
-                    directStreamUrl = null,
-                    startPositionSeconds = 0,
-                    watermarkName = session?.profile?.fullName.orEmpty(),
-                    watermarkEmail = session?.profile?.email.orEmpty(),
-                    watermarkUserId = session?.userId.orEmpty(),
-                    showWatermark = session?.settings?.featureToggles?.dynamicWatermark != false,
-                    onPositionChanged = {},
-                    onLessonCompleted = {}
-                )
             }
         } else if (!hasAccess) {
             item(key = "enroll_card_$courseId") {
@@ -978,6 +1020,8 @@ fun CourseDetailAndClassroomScreen(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }
