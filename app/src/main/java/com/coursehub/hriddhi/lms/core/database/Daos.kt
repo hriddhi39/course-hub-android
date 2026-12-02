@@ -31,6 +31,53 @@ interface CourseDao {
 
     @Query("DELETE FROM cached_lessons")
     suspend fun clearLessons()
+
+    @Query("DELETE FROM cached_courses WHERE id = :courseId")
+    suspend fun deleteCourseById(courseId: String)
+
+    @Query("DELETE FROM cached_lessons WHERE courseId = :courseId")
+    suspend fun deleteLessonsByCourseId(courseId: String)
+
+    @Query("DELETE FROM cached_lessons WHERE id = :lessonId")
+    suspend fun deleteLessonById(lessonId: String)
+
+    @Query("DELETE FROM cached_lessons WHERE moduleId = :moduleId")
+    suspend fun deleteLessonsByModuleId(moduleId: String)
+
+    @Query("DELETE FROM cached_lessons WHERE subjectId = :subjectId")
+    suspend fun deleteLessonsBySubjectId(subjectId: String)
+
+    @Query("DELETE FROM cached_courses WHERE id NOT IN (:activeIds)")
+    suspend fun deleteCoursesNotIn(activeIds: List<String>)
+
+    @Query("DELETE FROM cached_lessons WHERE courseId NOT IN (:activeCourseIds)")
+    suspend fun deleteLessonsForRemovedCourses(activeCourseIds: List<String>)
+
+    @Query("DELETE FROM cached_lessons WHERE courseId = :courseId AND id NOT IN (:activeLessonIds)")
+    suspend fun deleteLessonsNotIn(courseId: String, activeLessonIds: List<String>)
+
+    @Transaction
+    suspend fun replaceAllCourses(courses: List<CachedCourseEntity>) {
+        if (courses.isEmpty()) {
+            clearCourses()
+            clearLessons()
+        } else {
+            val activeIds = courses.map { it.id }
+            deleteCoursesNotIn(activeIds)
+            deleteLessonsForRemovedCourses(activeIds)
+            upsertCourses(courses)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceCourseLessons(courseId: String, lessons: List<CachedLessonEntity>) {
+        if (lessons.isEmpty()) {
+            deleteLessonsByCourseId(courseId)
+        } else {
+            deleteLessonsNotIn(courseId, lessons.map { it.id })
+            upsertLessons(lessons)
+        }
+    }
 }
 
 @Dao
@@ -49,6 +96,12 @@ interface BookmarkDao {
 
     @Query("DELETE FROM cached_bookmarks")
     suspend fun clearBookmarks()
+
+    @Query("DELETE FROM cached_bookmarks WHERE courseId = :courseId")
+    suspend fun deleteBookmarksByCourseId(courseId: String)
+
+    @Query("DELETE FROM cached_bookmarks WHERE courseId NOT IN (:activeCourseIds)")
+    suspend fun deleteBookmarksForRemovedCourses(activeCourseIds: List<String>)
 }
 
 @Dao
@@ -73,6 +126,31 @@ interface DocumentDao {
 
     @Query("DELETE FROM cached_documents")
     suspend fun clearDocuments()
+
+    @Query("SELECT * FROM cached_documents")
+    suspend fun getAllDocumentsSnapshot(): List<CachedDocumentEntity>
+
+    @Query("SELECT * FROM cached_documents WHERE courseId = :courseId")
+    suspend fun getCourseDocumentsSnapshot(courseId: String): List<CachedDocumentEntity>
+
+    @Query("DELETE FROM cached_documents WHERE id = :docId")
+    suspend fun deleteDocumentById(docId: String)
+
+    @Query("DELETE FROM cached_documents WHERE courseId = :courseId")
+    suspend fun deleteDocumentsByCourseId(courseId: String)
+
+    @Query("DELETE FROM cached_documents WHERE id NOT IN (:activeIds)")
+    suspend fun deleteDocumentsNotIn(activeIds: List<String>)
+
+    @Transaction
+    suspend fun replaceAllDocuments(docs: List<CachedDocumentEntity>) {
+        if (docs.isEmpty()) {
+            clearDocuments()
+        } else {
+            deleteDocumentsNotIn(docs.map { it.id })
+            upsertDocuments(docs)
+        }
+    }
 }
 
 @Dao
@@ -142,6 +220,35 @@ interface NotificationDao {
 
     @Query("DELETE FROM cached_notifications")
     suspend fun clearNotifications()
+
+    @Query("DELETE FROM cached_announcements")
+    suspend fun clearAnnouncements()
+
+    @Query("DELETE FROM cached_announcements WHERE id NOT IN (:activeIds)")
+    suspend fun deleteAnnouncementsNotIn(activeIds: List<String>)
+
+    @Query("DELETE FROM cached_notifications WHERE id NOT IN (:activeIds)")
+    suspend fun deleteNotificationsNotIn(activeIds: List<String>)
+
+    @Transaction
+    suspend fun replaceAllAnnouncements(items: List<CachedAnnouncementEntity>) {
+        if (items.isEmpty()) {
+            clearAnnouncements()
+        } else {
+            deleteAnnouncementsNotIn(items.map { it.id })
+            upsertAnnouncements(items)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceAllNotifications(items: List<CachedNotificationEntity>) {
+        if (items.isEmpty()) {
+            clearNotifications()
+        } else {
+            deleteNotificationsNotIn(items.map { it.id })
+            upsertNotifications(items)
+        }
+    }
 }
 
 @Dao

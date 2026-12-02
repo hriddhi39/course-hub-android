@@ -42,8 +42,15 @@ class DocumentRepository @Inject constructor(
             .select { order("created_at", Order.DESCENDING) }
             .decodeList<DocumentDto>()
 
+        val remoteIds = docs.map { it.id }.toSet()
+        val existingDocs = documentDao.getAllDocumentsSnapshot()
+        existingDocs.filter { it.id !in remoteIds }.forEach { stale ->
+            stale.localFilePath?.let { path -> runCatching { File(path).delete() } }
+        }
+
+        val existingMap = existingDocs.associateBy { it.id }
         val entities = docs.map { d ->
-            val existing = documentDao.getDocument(d.id)
+            val existing = existingMap[d.id]
             val validLocal = existing?.localFilePath?.takeIf { File(it).exists() }
             CachedDocumentEntity(
                 id = d.id,
@@ -58,7 +65,7 @@ class DocumentRepository @Inject constructor(
                 createdAt = d.createdAt
             )
         }
-        documentDao.upsertDocuments(entities)
+        documentDao.replaceAllDocuments(entities)
         Unit
     }
 

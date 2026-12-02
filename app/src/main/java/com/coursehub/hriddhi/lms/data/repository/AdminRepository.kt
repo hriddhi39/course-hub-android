@@ -2,8 +2,12 @@ package com.coursehub.hriddhi.lms.data.repository
 
 import android.content.Context
 import android.net.Uri
+import com.coursehub.hriddhi.lms.core.database.BookmarkDao
+import com.coursehub.hriddhi.lms.core.database.CourseDao
+import com.coursehub.hriddhi.lms.core.database.DocumentDao
 import com.coursehub.hriddhi.lms.core.media.YouTubeUtils
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
+import java.io.File
 import com.coursehub.hriddhi.lms.data.model.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
@@ -25,7 +29,10 @@ import javax.inject.Singleton
 class AdminRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val api: CourseHubApi,
-    private val supabase: SupabaseClient
+    private val supabase: SupabaseClient,
+    private val courseDao: CourseDao,
+    private val bookmarkDao: BookmarkDao,
+    private val documentDao: DocumentDao
 ) {
     suspend fun getStudents(): Result<List<AdminStudentDto>> = runCatching {
         api.getAdminStudents().students
@@ -206,6 +213,7 @@ class AdminRepository @Inject constructor(
         supabase.postgrest["course_subjects"].delete {
             filter { eq("id", subjectId) }
         }
+        courseDao.deleteLessonsBySubjectId(subjectId)
         Unit
     }
 
@@ -269,6 +277,7 @@ class AdminRepository @Inject constructor(
         supabase.postgrest["course_modules"].delete {
             filter { eq("id", moduleId) }
         }
+        courseDao.deleteLessonsByModuleId(moduleId)
         Unit
     }
 
@@ -417,6 +426,7 @@ class AdminRepository @Inject constructor(
         supabase.postgrest["lessons"].delete {
             filter { eq("id", lessonId) }
         }
+        courseDao.deleteLessonById(lessonId)
         Unit
     }
 
@@ -451,7 +461,55 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun deleteCourse(courseId: String): Result<Unit> = runCatching {
-        api.performCourseAction(AdminCourseActionRequest(entity = "delete_course", id = courseId))
+        // 1. Delete all course documents from Supabase Storage ('course-documents')
+        runCatching {
+            val courseDocs = supabase.postgrest["documents"]
+                .select { filter { eq("course_id", courseId) } }
+                .decodeList<DocumentDto>()
+            val storagePaths = courseDocs.map { it.storagePath }.filter { it.isNotBlank() }
+            if (storagePaths.isNotEmpty()) {
+                supabase.storage.from("course-documents").delete(storagePaths)
+            }
+        }
+
+        // 2. Delete course thumbnail from Supabase Storage ('course-thumbnails')
+        runCatching {
+            val course = supabase.postgrest["courses"]
+                .select { filter { eq("id", courseId) } }
+                .decodeSingleOrNull<CourseDto>()
+            val thumbUrl = course?.thumbnailUrl
+            if (!thumbUrl.isNullOrBlank() && thumbUrl.contains("/course-thumbnails/")) {
+                val thumbPath = thumbUrl.substringAfter("/course-thumbnails/").substringBefore("?")
+                if (thumbPath.isNotBlank()) {
+                    supabase.storage.from("course-thumbnails").delete(listOf(thumbPath))
+                }
+            }
+        }
+
+        // 3. Delete course via API and ensure hard delete in Supabase DB
+        val apiRes = runCatching {
+            api.performCourseAction(AdminCourseActionRequest(entity = "delete_course", id = courseId))
+        }
+        if (apiRes.isFailure) {
+            supabase.postgrest["courses"].delete {
+                filter { eq("id", courseId) }
+            }
+        } else {
+            runCatching {
+                supabase.postgrest["courses"].delete {
+                    filter { eq("id", courseId) }
+                }
+            }
+        }
+
+        // 4. Immediately purge from local Room DB & offline cached files
+        documentDao.getCourseDocumentsSnapshot(courseId).forEach { doc ->
+            doc.localFilePath?.let { path -> runCatching { File(path).delete() } }
+        }
+        documentDao.deleteDocumentsByCourseId(courseId)
+        bookmarkDao.deleteBookmarksByCourseId(courseId)
+        courseDao.deleteLessonsByCourseId(courseId)
+        courseDao.deleteCourseById(courseId)
         Unit
     }
 
@@ -536,12 +594,30 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun deleteDocument(docId: String): Result<Unit> = runCatching {
+        // 1. Delete actual file from Supabase Storage ('course-documents')
+        runCatching {
+            val doc = supabase.postgrest["documents"]
+                .select { filter { eq("id", docId) } }
+                .decodeSingleOrNull<DocumentDto>()
+            val path = doc?.storagePath
+            if (!path.isNullOrBlank()) {
+                supabase.storage.from("course-documents").delete(listOf(path))
+            }
+        }
+
+        // 2. Delete DB record
         val apiResult = runCatching { api.deleteAdminDocument(DeleteDocumentRequest(docId)) }
         if (apiResult.isFailure) {
             supabase.postgrest["documents"].delete {
                 filter { eq("id", docId) }
             }
         }
+
+        // 3. Purge local cache & offline file immediately
+        documentDao.getDocument(docId)?.localFilePath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        documentDao.deleteDocumentById(docId)
         Unit
     }
 

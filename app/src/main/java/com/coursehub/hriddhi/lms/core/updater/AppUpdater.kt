@@ -185,8 +185,16 @@ class AppUpdateManager @Inject constructor(
         val checksum = shaAsset?.let { fetchSha256Text(it.browserDownloadUrl) }
             ?: Regex("""SHA256:\s*([a-fA-F0-9]{64})""").find(resolved.body)?.groupValues?.get(1)
 
-        val parsedTagVersion = resolved.tagName.removePrefix("v").ifBlank { resolved.name }
-        val versionCode = Regex("""VERSION_CODE:\s*(\d+)""").find(resolved.body)?.groupValues?.get(1)?.toIntOrNull()
+        val bodyVersionName = Regex("""VERSION_NAME:\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)""")
+            .find(resolved.body)?.groupValues?.get(1)
+        val parsedTagVersion = bodyVersionName
+            ?: resolved.tagName.removePrefix("v").ifBlank { resolved.name }
+        val explicitVersionCode = Regex("""VERSION_CODE:\s*(\d+)""")
+            .find(resolved.body)?.groupValues?.get(1)?.toIntOrNull()
+        if (explicitVersionCode != null && explicitVersionCode <= AppConfig.versionCode) {
+            return null
+        }
+        val versionCode = explicitVersionCode
             ?: if (UpdateVersionComparator.isNewer(AppConfig.versionCode, AppConfig.versionName, AppConfig.versionCode, parsedTagVersion)) {
                 AppConfig.versionCode + 1
             } else {
@@ -277,6 +285,17 @@ class AppUpdateManager @Inject constructor(
                     return@flow
                 }
 
+                val apkVersionCode = extractApkVersionCode(targetApk)
+                if (apkVersionCode != null && apkVersionCode <= AppConfig.versionCode) {
+                    targetApk.delete()
+                    emit(
+                        UpdateDownloadState.Error(
+                            "Downloaded APK (code $apkVersionCode) is not newer than installed app (v${AppConfig.versionName}, code ${AppConfig.versionCode}). Update app/build.gradle.kts on main before releasing."
+                        )
+                    )
+                    return@flow
+                }
+
                 emit(UpdateDownloadState.ReadyToInstall(targetApk))
             }
         } catch (e: Exception) {
@@ -304,6 +323,16 @@ class AppUpdateManager @Inject constructor(
         if (installedDigests.isEmpty() || archiveDigests.isEmpty()) return false
 
         return installedDigests.any { it in archiveDigests }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractApkVersionCode(apkFile: File): Long? {
+        val archiveInfo = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0) ?: return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.longVersionCode
+        } else {
+            archiveInfo.versionCode.toLong()
+        }
     }
 
     @Suppress("DEPRECATION")

@@ -56,7 +56,7 @@ class AppRootViewModel @Inject constructor(
     private val preferences: UserPreferences,
     private val presenceRepository: PresenceRepository,
     connectivityMonitor: ConnectivityMonitor,
-    studentRepository: StudentRepository,
+    private val studentRepository: StudentRepository,
     chatRepository: ChatRepository
 ) : ViewModel() {
 
@@ -86,6 +86,7 @@ class AppRootViewModel @Inject constructor(
         viewModelScope.launch {
             presenceRepository.markOnline(uid, isLogin = isInitialLogin)
         }
+        studentRepository.syncNow(uid)
     }
 
     fun sendPresenceHeartbeat() {

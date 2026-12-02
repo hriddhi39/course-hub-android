@@ -36,6 +36,7 @@ class AuthRepository @Inject constructor(
     private val db: CourseHubDatabase,
     private val preferences: UserPreferences,
     private val secureStorage: SecureStorage,
+    private val studentRepository: StudentRepository,
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -270,6 +271,7 @@ class AuthRepository @Inject constructor(
             runCatching { api.removeDeviceToken(DeviceTokenRequest(token = lastToken)) }
         }
         runCatching { supabase.auth.signOut() }
+        studentRepository.stopRealtimeCatalogSync()
         runCatching { supabase.realtime.removeAllChannels() }
         realtimeStartedForUser = null
         secureStorage.remove(KEY_CACHED_SESSION)
@@ -285,6 +287,7 @@ class AuthRepository @Inject constructor(
     }
 
     private fun startRealtimeSecurityWatchers(userId: String) {
+        studentRepository.startRealtimeCatalogSync(userId)
         if (realtimeStartedForUser == userId) return
         realtimeStartedForUser = userId
 

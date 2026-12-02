@@ -103,6 +103,10 @@ class StudentViewModel @Inject constructor(
         }
     }
 
+    fun setActiveCourseForSync(courseId: String?) {
+        studentRepository.setActiveCourseForSync(courseId)
+    }
+
     fun observeLessons(courseId: String): Flow<List<CachedLessonEntity>> =
         studentRepository.observeCourseLessons(courseId)
 
@@ -869,9 +873,11 @@ fun CourseDetailAndClassroomScreen(
         viewModel.refreshCurriculum(courseId, showToast = false)
     }
 
-    // Clear watching presence when leaving classroom screen
+    // Track active course for realtime sync & clear watching presence when leaving classroom screen
     DisposableEffect(courseId) {
+        viewModel.setActiveCourseForSync(courseId)
         onDispose {
+            viewModel.setActiveCourseForSync(null)
             viewModel.clearWatchingState()
         }
     }

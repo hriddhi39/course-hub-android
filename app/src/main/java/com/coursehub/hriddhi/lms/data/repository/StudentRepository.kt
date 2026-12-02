@@ -10,7 +10,17 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.realtime.PostgresAction
+import io.github.jan.supabase.realtime.channel
+import io.github.jan.supabase.realtime.postgresChangeFlow
+import io.github.jan.supabase.realtime.realtime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -27,8 +37,71 @@ class StudentRepository @Inject constructor(
     private val notificationDao: NotificationDao,
     private val pendingActionDao: PendingActionDao,
     private val connectivity: ConnectivityMonitor,
+    private val documentRepository: DocumentRepository,
     private val json: Json
 ) {
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var realtimeSyncUserId: String? = null
+    private var realtimeJob: Job? = null
+    private var debounceSyncJob: Job? = null
+    @Volatile private var activeCourseId: String? = null
+
+    fun setActiveCourseForSync(courseId: String?) {
+        activeCourseId = courseId
+    }
+
+    fun syncNow(userId: String) {
+        scheduleDebouncedSync(userId, delayMs = 0L)
+    }
+
+    private fun scheduleDebouncedSync(userId: String, delayMs: Long = 350L) {
+        debounceSyncJob?.cancel()
+        debounceSyncJob = syncScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            runCatching { refreshDashboardData(userId) }
+            runCatching { documentRepository.refreshDocuments() }
+            activeCourseId?.let { cid ->
+                runCatching { refreshCourseCurriculum(userId, cid) }
+            }
+        }
+    }
+
+    fun startRealtimeCatalogSync(userId: String) {
+        if (realtimeSyncUserId == userId && realtimeJob?.isActive == true) return
+        stopRealtimeCatalogSync()
+        realtimeSyncUserId = userId
+
+        realtimeJob = syncScope.launch {
+            runCatching {
+                val channel = supabase.realtime.channel("catalog_live_sync_$userId")
+                val coursesFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "courses" }
+                val subjectsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "course_subjects" }
+                val modulesFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "course_modules" }
+                val lessonsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "lessons" }
+                val enrollmentsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "enrollments" }
+                val documentsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "documents" }
+                val announcementsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "announcements" }
+
+                channel.subscribe()
+
+                launch { coursesFlow.collect { scheduleDebouncedSync(userId) } }
+                launch { subjectsFlow.collect { scheduleDebouncedSync(userId) } }
+                launch { modulesFlow.collect { scheduleDebouncedSync(userId) } }
+                launch { lessonsFlow.collect { scheduleDebouncedSync(userId) } }
+                launch { enrollmentsFlow.collect { scheduleDebouncedSync(userId) } }
+                launch { documentsFlow.collect { scheduleDebouncedSync(userId) } }
+                launch { announcementsFlow.collect { scheduleDebouncedSync(userId) } }
+            }
+        }
+    }
+
+    fun stopRealtimeCatalogSync() {
+        debounceSyncJob?.cancel()
+        realtimeJob?.cancel()
+        realtimeSyncUserId = null
+        activeCourseId = null
+    }
+
     fun observeAllCourses(): Flow<List<CachedCourseEntity>> = courseDao.observeAllCourses()
     fun observeEnrolledCourses(): Flow<List<CachedCourseEntity>> = courseDao.observeEnrolledCourses()
     fun observeCourseLessons(courseId: String): Flow<List<CachedLessonEntity>> = courseDao.observeCourseLessons(courseId)
@@ -91,7 +164,12 @@ class StudentRepository @Inject constructor(
                 updatedAtMs = now
             )
         }
-        courseDao.upsertCourses(entities)
+        courseDao.replaceAllCourses(entities)
+        if (entities.isEmpty()) {
+            bookmarkDao.clearBookmarks()
+        } else {
+            bookmarkDao.deleteBookmarksForRemovedCourses(entities.map { it.id })
+        }
 
         val announcements = runCatching {
             supabase.postgrest["announcements"]
@@ -99,7 +177,7 @@ class StudentRepository @Inject constructor(
                 .decodeList<AnnouncementDto>()
         }.getOrDefault(emptyList())
 
-        notificationDao.upsertAnnouncements(
+        notificationDao.replaceAllAnnouncements(
             announcements.map {
                 CachedAnnouncementEntity(
                     id = it.id,
@@ -121,7 +199,7 @@ class StudentRepository @Inject constructor(
                 }.decodeList<NotificationDto>()
         }.getOrDefault(emptyList())
 
-        notificationDao.upsertNotifications(
+        notificationDao.replaceAllNotifications(
             notifications.map {
                 CachedNotificationEntity(
                     id = it.id,
@@ -170,7 +248,7 @@ class StudentRepository @Inject constructor(
                 }.decodeList<LessonProgressDto>()
         }.getOrDefault(emptyList()).associateBy { it.lessonId }
 
-        courseDao.upsertLessons(
+        courseDao.replaceCourseLessons(courseId, 
             lessons.map { l ->
                 val prog = progresses[l.id]
                 val mod = moduleMap[l.moduleId]
