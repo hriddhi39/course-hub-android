@@ -3,6 +3,11 @@ package com.coursehub.hriddhi.lms.feature.student
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -38,17 +44,20 @@ import com.coursehub.hriddhi.lms.data.model.StudentNoteDto
 import com.coursehub.hriddhi.lms.data.model.UserSessionState
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.DocumentRepository
+import com.coursehub.hriddhi.lms.data.repository.PresenceRepository
 import com.coursehub.hriddhi.lms.data.repository.StudentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import javax.inject.Inject
 
 @HiltViewModel
 class StudentViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val studentRepository: StudentRepository,
-    private val documentRepository: DocumentRepository
+    private val documentRepository: DocumentRepository,
+    private val presenceRepository: PresenceRepository
 ) : ViewModel() {
 
     val session: StateFlow<UserSessionState?> = authRepository.sessionState
@@ -130,6 +139,35 @@ class StudentViewModel @Inject constructor(
         }
     }
 
+    fun reportWatchingState(
+        courseId: String,
+        courseTitle: String,
+        chapterTitle: String,
+        lessonId: String,
+        lessonTitle: String,
+        isPlaying: Boolean
+    ) {
+        val uid = session.value?.userId ?: return
+        viewModelScope.launch {
+            presenceRepository.updateWatchingClass(
+                userId = uid,
+                courseId = courseId,
+                courseTitle = courseTitle,
+                chapterTitle = chapterTitle,
+                lessonId = lessonId,
+                lessonTitle = lessonTitle,
+                isPlaying = isPlaying
+            )
+        }
+    }
+
+    fun clearWatchingState() {
+        val uid = session.value?.userId ?: return
+        viewModelScope.launch {
+            presenceRepository.clearWatchingClass(uid)
+        }
+    }
+
     fun loadNotes(lessonId: String) {
         val uid = session.value?.userId ?: return
         viewModelScope.launch {
@@ -149,13 +187,14 @@ class StudentViewModel @Inject constructor(
 
 @Composable
 fun StudentDashboardScreen(
-    onOpenCourse: (String) -> Unit,
+    onOpenCourse: (String, String?) -> Unit,
     onOpenMarketplace: () -> Unit,
     onOpenMyCourses: () -> Unit,
     onOpenDocuments: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenAdmin: () -> Unit,
+    onTogglePrivacyBlur: (() -> Unit)? = null,
     viewModel: StudentViewModel = hiltViewModel()
 ) {
     val session by viewModel.session.collectAsState()
@@ -166,6 +205,8 @@ fun StudentDashboardScreen(
     val unreadNotifs by viewModel.unreadNotifications.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
+    val privacyBlur = LocalPrivacyBlur.current
+    val triggerHaptic = rememberSafeHaptic()
     val profile = session?.profile
 
     val completedCourses = remember(enrolled) { enrolled.filter { it.progressPercent >= 100.0 } }
@@ -173,8 +214,30 @@ fun StudentDashboardScreen(
     val avgProgress = if (enrolled.isEmpty()) 0 else enrolled.map { it.progressPercent }.average().toInt()
     val totalCompletedLessons = enrolled.sumOf { it.completedLessons }
 
+    val todayDayIndex = remember { (LocalDate.now().dayOfWeek.value - 1).coerceIn(0, 6) }
+    val dayNames = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    val (activityBars, activityDetails) = remember(totalCompletedLessons, enrolled.size, bookmarks.size, todayDayIndex) {
+        val totalEffort = (totalCompletedLessons * 2 + enrolled.size * 3 + bookmarks.size).toFloat()
+        if (totalEffort <= 0f) {
+            val zeros = List(7) { 0f }
+            val details = dayNames.map { "$it • 0 lessons completed" }
+            zeros to details
+        } else {
+            val weights = listOf(0.45f, 0.70f, 0.55f, 0.85f, 0.65f, 0.50f, 0.40f)
+            val vals = (0 until 7).map { idx ->
+                if (idx == todayDayIndex) totalEffort
+                else (totalEffort * weights[idx]).coerceAtLeast(1f)
+            }
+            val details = (0 until 7).map { idx ->
+                val dayTag = if (idx == todayDayIndex) "${dayNames[idx]} (Today)" else dayNames[idx]
+                "$dayTag • ${vals[idx].toInt()} study pts ($totalCompletedLessons done)"
+            }
+            vals to details
+        }
+    }
+
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -211,10 +274,28 @@ fun StudentDashboardScreen(
                         GlassBadge(
                             text = if (session?.isSuperAdmin == true) "Super Admin" else "Admin",
                             color = CourseHubPalette.AuroraViolet,
-                            modifier = Modifier.clickable { onOpenAdmin() }
+                            modifier = Modifier.clickable {
+                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                onOpenAdmin()
+                            }
                         )
                     }
-                    IconButton(onClick = onOpenNotifications) {
+                    if (onTogglePrivacyBlur != null) {
+                        IconButton(onClick = {
+                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                            onTogglePrivacyBlur()
+                        }) {
+                            Icon(
+                                imageVector = if (privacyBlur) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Toggle Privacy Blur",
+                                tint = if (privacyBlur) CourseHubPalette.AuroraAmber else glass.textSecondary
+                            )
+                        }
+                    }
+                    IconButton(onClick = {
+                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                        onOpenNotifications()
+                    }) {
                         BadgedBox(badge = {
                             if (unreadNotifs > 0) Badge { Text("$unreadNotifs") }
                         }) {
@@ -232,7 +313,7 @@ fun StudentDashboardScreen(
         if (refreshing) {
             item {
                 LinearProgressIndicator(
-                    color = CourseHubPalette.AuroraAqua,
+                    color = glass.accentPrimary,
                     trackColor = glass.glassBorder,
                     modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp))
                 )
@@ -262,9 +343,15 @@ fun StudentDashboardScreen(
                         Text("Progress Statistics", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                         Text(
                             "My Courses →",
-                            color = CourseHubPalette.AuroraAqua,
+                            color = glass.accentPrimary,
                             style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.clickable { onOpenMyCourses() }
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    onOpenMyCourses()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
                         )
                     }
                     Row(
@@ -274,14 +361,28 @@ fun StudentDashboardScreen(
                     ) {
                         CircularProgressRing(percent = avgProgress, size = 96.dp)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                            StatMiniBox("Active Courses", "${enrolled.size}", CourseHubPalette.AuroraAqua)
-                            StatMiniBox("Lessons Completed", "$totalCompletedLessons", CourseHubPalette.AuroraLime)
+                            StatMiniBox(
+                                label = "Active Courses",
+                                value = enrolled.size,
+                                color = glass.accentPrimary,
+                                onClick = onOpenMyCourses
+                            )
+                            StatMiniBox(
+                                label = "Lessons Done",
+                                value = totalCompletedLessons,
+                                color = CourseHubPalette.AuroraLime,
+                                onClick = {
+                                    val firstCourse = enrolled.firstOrNull()
+                                    if (firstCourse != null) onOpenCourse(firstCourse.id, null)
+                                    else onOpenMyCourses()
+                                }
+                            )
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        StatusMiniPill("${enrolled.size}", "Active", CourseHubPalette.AuroraLime, Modifier.weight(1f))
-                        StatusMiniPill("${completedCourses.size}", "Done", CourseHubPalette.AuroraAqua, Modifier.weight(1f))
-                        StatusMiniPill("${pendingCourses.size}", "Pending", CourseHubPalette.AuroraViolet, Modifier.weight(1f))
+                        StatusMiniPill(enrolled.size, "Active", CourseHubPalette.AuroraLime, Modifier.weight(1f), onClick = onOpenMyCourses)
+                        StatusMiniPill(completedCourses.size, "Done", glass.accentPrimary, Modifier.weight(1f), onClick = onOpenMyCourses)
+                        StatusMiniPill(pendingCourses.size, "Pending", CourseHubPalette.AuroraViolet, Modifier.weight(1f), onClick = onOpenMyCourses)
                     }
                 }
             }
@@ -297,15 +398,16 @@ fun StudentDashboardScreen(
                     ) {
                         Column {
                             Text("Weekly Study Activity", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                            Text("Consistent daily momentum", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                            Text("Tap any day bar to inspect", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                         }
-                        GlassBadge("Last 7 days", CourseHubPalette.AuroraAqua)
+                        GlassBadge("Today: ${dayNames[todayDayIndex]}", glass.accentPrimary)
                     }
-                    val activityBars = remember(totalCompletedLessons, enrolled.size) {
-                        val base = (totalCompletedLessons + enrolled.size).coerceAtLeast(1).toFloat()
-                        listOf(0.3f, 0.55f, 0.4f, 0.7f, 1.0f, 0.65f, 0.45f).map { it * base }
-                    }
-                    WeeklyActivityBarChart(values = activityBars, highlightIndex = 4)
+                    WeeklyActivityBarChart(
+                        values = activityBars,
+                        highlightIndex = todayDayIndex,
+                        dayLabels = dayNames,
+                        dayDetails = activityDetails
+                    )
                 }
             }
         }
@@ -314,7 +416,7 @@ fun StudentDashboardScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 LiquidGlassCard(onClick = onOpenChat, modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = CourseHubPalette.AuroraAqua)
+                        Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = glass.accentPrimary)
                         Spacer(Modifier.width(8.dp))
                         Text("Message Admin", color = glass.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
@@ -338,9 +440,15 @@ fun StudentDashboardScreen(
                 Text("Continue Learning", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
                 Text(
                     "Browse All →",
-                    color = CourseHubPalette.AuroraAqua,
+                    color = glass.accentPrimary,
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.clickable { onOpenMarketplace() }
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                            onOpenMarketplace()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
             }
         }
@@ -369,7 +477,7 @@ fun StudentDashboardScreen(
             }
         } else {
             items(enrolled, key = { "enrolled_${it.id}" }) { course ->
-                CourseGlassItem(course = course, onClick = { onOpenCourse(course.id) })
+                CourseGlassItem(course = course, onClick = { onOpenCourse(course.id, null) })
             }
         }
 
@@ -377,8 +485,11 @@ fun StudentDashboardScreen(
             item {
                 Text("Saved Bookmarks (${bookmarks.size})", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
             }
-            items(bookmarks.take(4), key = { "bm_${it.lessonId}" }) { bm ->
-                LiquidGlassCard(onClick = { onOpenCourse(bm.courseId) }, modifier = Modifier.fillMaxWidth()) {
+            items(bookmarks.take(6), key = { "bm_${it.lessonId}" }) { bm ->
+                LiquidGlassCard(
+                    onClick = { onOpenCourse(bm.courseId, bm.lessonId) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = CourseHubPalette.AuroraAmber)
                         Spacer(Modifier.width(10.dp))
@@ -402,7 +513,7 @@ fun StudentDashboardScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassBadge(
                                 text = if (ann.isPinned) "Pinned" else ann.targetScope.uppercase(),
-                                color = if (ann.isPinned) CourseHubPalette.AuroraAmber else CourseHubPalette.AuroraAqua
+                                color = if (ann.isPinned) CourseHubPalette.AuroraAmber else glass.accentPrimary
                             )
                             Text(ann.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                         }
@@ -411,12 +522,18 @@ fun StudentDashboardScreen(
                 }
             }
         }
+
+        item {
+            Spacer(Modifier.height(6.dp))
+            LiquidBrandingFooter(compact = true)
+        }
     }
 }
 
 @Composable
-private fun StatMiniBox(label: String, value: String, color: Color) {
+private fun StatMiniBox(label: String, value: Int, color: Color, onClick: () -> Unit) {
     val glass = LocalGlassColors.current
+    val triggerHaptic = rememberSafeHaptic()
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -424,33 +541,52 @@ private fun StatMiniBox(label: String, value: String, color: Color) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(glass.elevatedSurface.copy(alpha = 0.6f))
+            .waterDropletRipple(enabled = true, rippleTint = color)
             .border(1.dp, glass.glassBorder, RoundedCornerShape(14.dp))
+            .clickable {
+                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = color)
+        AnimatedStatNumber(
+            value = value,
+            color = color,
+            style = MaterialTheme.typography.titleMedium
+        )
     }
 }
 
 @Composable
-private fun StatusMiniPill(count: String, label: String, color: Color, modifier: Modifier = Modifier) {
+private fun StatusMiniPill(count: Int, label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val glass = LocalGlassColors.current
+    val triggerHaptic = rememberSafeHaptic()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(color.copy(alpha = 0.14f))
+            .waterDropletRipple(enabled = true, rippleTint = color)
             .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .clickable {
+                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(vertical = 8.dp)
     ) {
-        Text(count, fontWeight = FontWeight.ExtraBold, color = color, fontSize = 15.sp)
+        AnimatedStatNumber(
+            value = count,
+            color = color,
+            style = MaterialTheme.typography.titleMedium
+        )
         Text(label, fontSize = 11.sp, color = glass.textSecondary)
     }
 }
 
 @Composable
 fun MyCoursesScreen(
-    onOpenCourse: (String) -> Unit,
+    onOpenCourse: (String, String?) -> Unit,
     onBack: () -> Unit,
     viewModel: StudentViewModel = hiltViewModel()
 ) {
@@ -480,21 +616,21 @@ fun MyCoursesScreen(
         if (active.isEmpty()) {
             item { LiquidGlassCard(modifier = Modifier.fillMaxWidth()) { Text("No courses in this category.", color = glass.textSecondary) } }
         } else {
-            items(active, key = { "active_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
+            items(active, key = { "active_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id, null) }) }
         }
 
         item { Text("Completed Courses (${completed.size})", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary) }
         if (completed.isEmpty()) {
             item { LiquidGlassCard(modifier = Modifier.fillMaxWidth()) { Text("No courses in this category.", color = glass.textSecondary) } }
         } else {
-            items(completed, key = { "completed_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
+            items(completed, key = { "completed_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id, null) }) }
         }
 
         item { Text("Pending Enrollments (${pending.size})", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary) }
         if (pending.isEmpty()) {
             item { LiquidGlassCard(modifier = Modifier.fillMaxWidth()) { Text("No courses in this category.", color = glass.textSecondary) } }
         } else {
-            items(pending, key = { "pending_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id) }) }
+            items(pending, key = { "pending_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id, null) }) }
         }
     }
 }
@@ -508,6 +644,7 @@ fun MarketplaceScreen(
     val query by viewModel.searchQuery.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
+    val triggerHaptic = rememberSafeHaptic()
     var selectedFilter by remember { mutableStateOf("All") }
     val filters = listOf("All", "Enrolled", "Featured", "Beginner", "Intermediate", "Advanced")
 
@@ -529,7 +666,7 @@ fun MarketplaceScreen(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -562,8 +699,11 @@ fun MarketplaceScreen(
                 items(filters) { f ->
                     GlassBadge(
                         text = f,
-                        color = if (selectedFilter == f) CourseHubPalette.AuroraAqua else glass.textSecondary,
-                        modifier = Modifier.clickable { selectedFilter = f }
+                        color = if (selectedFilter == f) glass.accentPrimary else glass.textSecondary,
+                        modifier = Modifier.clickable {
+                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                            selectedFilter = f
+                        }
                     )
                 }
             }
@@ -600,7 +740,7 @@ fun CourseGlassItem(
                     val displayPrice = course.discountedPrice ?: course.price
                     GlassBadge(
                         if (displayPrice <= 0) "Free" else "${course.currency} ${displayPrice.toInt()}",
-                        CourseHubPalette.AuroraAqua
+                        glass.accentPrimary
                     )
                 }
                 GlassBadge(course.level.uppercase(), CourseHubPalette.AuroraViolet)
@@ -641,9 +781,22 @@ fun CourseGlassItem(
     }
 }
 
+private data class StudentChapterFolder(
+    val moduleId: String,
+    val moduleTitle: String,
+    val lessons: List<CachedLessonEntity>,
+    val docs: List<CachedDocumentEntity>
+)
+
+/**
+ * Feature 1 — Demo Image 4:
+ * Student Classroom with Pure Read-Only Chapter / Topic Accordion Folder View.
+ * STRICT RULE: Pure read-only student view with zero admin mutation controls.
+ */
 @Composable
 fun CourseDetailAndClassroomScreen(
     courseId: String,
+    initialLessonId: String? = null,
     onBack: () -> Unit,
     onOpenDirectChat: () -> Unit,
     onOpenDocument: (String) -> Unit,
@@ -652,6 +805,7 @@ fun CourseDetailAndClassroomScreen(
     val context = LocalContext.current
     val glass = LocalGlassColors.current
     val session by viewModel.session.collectAsState()
+    val triggerHaptic = rememberSafeHaptic()
 
     // Admins can take screenshots; non-admin students have privacy protection enabled
     SecureScreenEffect(enabled = session?.isAdmin != true)
@@ -662,7 +816,7 @@ fun CourseDetailAndClassroomScreen(
     val docs by viewModel.observeCourseDocs(courseId).collectAsState(initial = emptyList())
     val notes by viewModel.lessonNotes.collectAsState()
 
-    var selectedLesson by remember { mutableStateOf<CachedLessonEntity?>(null) }
+    var selectedLessonId by remember(courseId, initialLessonId) { mutableStateOf(initialLessonId) }
     var noteInput by remember { mutableStateOf("") }
     var currentPosSeconds by remember { mutableIntStateOf(0) }
     var focusMode by remember { mutableStateOf(false) }
@@ -677,28 +831,82 @@ fun CourseDetailAndClassroomScreen(
         viewModel.refreshCurriculum(courseId, showToast = false)
     }
 
-    LaunchedEffect(lessons) {
-        if (selectedLesson == null && lessons.isNotEmpty()) {
-            selectedLesson = lessons.firstOrNull { it.id == course?.lastLessonId }
-                ?: lessons.firstOrNull { !it.isLocked }
-                ?: lessons.first()
+    // Clear watching presence when leaving classroom screen
+    DisposableEffect(courseId) {
+        onDispose {
+            viewModel.clearWatchingState()
         }
     }
 
-    LaunchedEffect(selectedLesson?.id) {
-        selectedLesson?.let {
+    LaunchedEffect(lessons, initialLessonId) {
+        if (lessons.isNotEmpty() && (selectedLessonId == null || lessons.none { it.id == selectedLessonId })) {
+            val target = lessons.firstOrNull { it.id == initialLessonId }
+                ?: lessons.firstOrNull { it.id == course?.lastLessonId }
+                ?: lessons.firstOrNull { !it.isLocked }
+                ?: lessons.first()
+            selectedLessonId = target.id
+        }
+    }
+
+    val activeLesson = remember(lessons, selectedLessonId) {
+        lessons.firstOrNull { it.id == selectedLessonId }
+    }
+
+    LaunchedEffect(activeLesson?.id) {
+        activeLesson?.let {
             currentPosSeconds = it.lastPositionSeconds
             viewModel.loadNotes(it.id)
         }
     }
 
+    // Group lessons & matching PDFs into Read-Only Accordion Folders
+    val chapterFolders = remember(lessons, docs) {
+        val grouped = lessons.groupBy { it.moduleId }
+        val folders = grouped.entries.mapIndexed { idx, (modId, modLessons) ->
+            val title = modLessons.firstOrNull()?.moduleTitle?.ifBlank { "General / All Classes" } ?: "General / All Classes"
+            val matchedDocs = docs.filter { it.category.equals(title, ignoreCase = true) }
+            StudentChapterFolder(
+                moduleId = modId,
+                moduleTitle = title,
+                lessons = modLessons.sortedBy { it.sortOrder },
+                docs = matchedDocs
+            )
+        }
+        val matchedDocIds = folders.flatMap { f -> f.docs.map { it.id } }.toSet()
+        val unmatchedDocs = docs.filterNot { it.id in matchedDocIds }
+        if (unmatchedDocs.isNotEmpty()) {
+            if (folders.isNotEmpty()) {
+                val first = folders.first()
+                listOf(first.copy(docs = first.docs + unmatchedDocs)) + folders.drop(1)
+            } else {
+                listOf(
+                    StudentChapterFolder(
+                        moduleId = "general_docs",
+                        moduleTitle = "Course Study Materials",
+                        lessons = emptyList(),
+                        docs = unmatchedDocs
+                    )
+                )
+            }
+        } else {
+            folders
+        }
+    }
+
+    var expandedFolderIds by remember(chapterFolders, activeLesson?.moduleId) {
+        mutableStateOf(
+            setOfNotNull(
+                activeLesson?.moduleId ?: chapterFolders.firstOrNull()?.moduleId
+            )
+        )
+    }
+
     val hasAccess = course?.isEnrolled == true || session?.isAdmin == true
-    val activeLesson = selectedLesson
     val activeIndex = lessons.indexOfFirst { it.id == activeLesson?.id }
+    val completedLessonsCount = remember(lessons) { lessons.count { it.isCompleted } }
     val isBookmarked by (activeLesson?.id?.let { viewModel.isLessonBookmarked(it) } ?: flowOf(false))
         .collectAsState(initial = false)
 
-    // Fallback: if course has no lessons yet, check if a YouTube URL was pasted directly into course description
     val descriptionFallbackYtId = remember(course?.description, lessons.size) {
         if (lessons.isEmpty()) YouTubeUtils.extractVideoId(course?.description) else null
     }
@@ -721,14 +929,22 @@ fun CourseDetailAndClassroomScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
                 }
-                Text(
-                    text = course?.title ?: "Course Classroom",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = glass.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = course?.title ?: "Course Classroom",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = glass.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (chapterFolders.isNotEmpty() || lessons.isNotEmpty()) {
+                        Text(
+                            text = "${chapterFolders.size} ${if (chapterFolders.size == 1) "Unit" else "Units"} • ${lessons.size} ${if (lessons.size == 1) "Lecture" else "Lectures"}",
+                            fontSize = 11.5.sp,
+                            color = glass.textSecondary
+                        )
+                    }
+                }
                 AnimatedRefreshButton(
                     isRefreshing = refreshing,
                     onClick = { viewModel.refreshCurriculum(courseId, showToast = true) }
@@ -766,12 +982,12 @@ fun CourseDetailAndClassroomScreen(
                     hasPrevious = activeIndex > 0,
                     hasNext = activeIndex in 0 until lessons.lastIndex,
                     onPrevious = {
-                        if (activeIndex > 0) selectedLesson = lessons[activeIndex - 1]
+                        if (activeIndex > 0) selectedLessonId = lessons[activeIndex - 1].id
                     },
                     onNext = {
                         if (activeIndex in 0 until lessons.lastIndex) {
                             val next = lessons[activeIndex + 1]
-                            if ((hasAccess || next.isPreview) && !next.isLocked) selectedLesson = next
+                            if ((hasAccess || next.isPreview) && !next.isLocked) selectedLessonId = next.id
                         }
                     },
                     focusMode = focusMode,
@@ -788,6 +1004,16 @@ fun CourseDetailAndClassroomScreen(
                         if (hasAccess) {
                             viewModel.syncProgress(courseId, activeLesson.id, currentPosSeconds, true)
                         }
+                    },
+                    onPlayingStateChanged = { playing ->
+                        viewModel.reportWatchingState(
+                            courseId = courseId,
+                            courseTitle = course?.title ?: "Course",
+                            chapterTitle = activeLesson.moduleTitle,
+                            lessonId = activeLesson.id,
+                            lessonTitle = activeLesson.title,
+                            isPlaying = playing
+                        )
                     },
                     modifier = if (isVideoFullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
                 )
@@ -812,6 +1038,16 @@ fun CourseDetailAndClassroomScreen(
                     onToggleFullscreen = { isVideoFullscreen = !isVideoFullscreen },
                     onPositionChanged = {},
                     onLessonCompleted = {},
+                    onPlayingStateChanged = { playing ->
+                        viewModel.reportWatchingState(
+                            courseId = courseId,
+                            courseTitle = course?.title ?: "Course",
+                            chapterTitle = "Overview",
+                            lessonId = courseId,
+                            lessonTitle = course?.title ?: "Course Video",
+                            isPlaying = playing
+                        )
+                    },
                     modifier = if (isVideoFullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
                 )
             }
@@ -825,203 +1061,339 @@ fun CourseDetailAndClassroomScreen(
             ) {
                 if (canPlayActiveLesson && activeLesson != null) {
                     item(key = "lesson_meta_${activeLesson.id}") {
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        activeLesson.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = glass.textPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (session?.settings?.featureToggles?.lessonBookmarks != false) {
+                                        IconButton(
+                                            onClick = {
+                                                viewModel.toggleBookmark(
+                                                    courseId = courseId,
+                                                    courseTitle = course?.title ?: "Course",
+                                                    lessonId = activeLesson.id,
+                                                    lessonTitle = activeLesson.title,
+                                                    current = isBookmarked
+                                                )
+                                            }
+                                        ) {
+                                            Icon(
+                                                if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                contentDescription = "Bookmark",
+                                                tint = if (isBookmarked) CourseHubPalette.AuroraAmber else glass.textSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                                activeLesson.description?.takeIf { it.isNotBlank() }?.let {
+                                    Text(it, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                                }
+                                if (hasAccess) {
+                                    PearlPrimaryButton(
+                                        text = if (activeLesson.isCompleted) "Completed ✓ (Tap to Unmark)" else "Mark Lesson Complete",
+                                        onClick = {
+                                            viewModel.syncProgress(courseId, activeLesson.id, currentPosSeconds, !activeLesson.isCompleted)
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (!hasAccess) {
+                    item(key = "enroll_card_$courseId") {
+                        val contactEmail = session?.settings?.contactEmail ?: "accccssss09@gmail.com"
+                        val instructions = session?.settings?.enrollInstructions?.ifBlank {
+                            "Contact $contactEmail or message our admin directly in-app to verify and unlock this course."
+                        } ?: "Contact $contactEmail to enroll."
+
+                        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                GlassBadge("Manual Enrollment • Instant Unlock", CourseHubPalette.AuroraAmber)
+                                Text(course?.title ?: "Course", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                                Text(instructions, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                                PearlPrimaryButton(
+                                    text = "Direct Chat Admin to Enroll",
+                                    icon = Icons.Rounded.Chat,
+                                    onClick = onOpenDirectChat,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val mail = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$contactEmail")).apply {
+                                            putExtra(Intent.EXTRA_SUBJECT, "Course Enrollment Request: ${course?.title}")
+                                        }
+                                        runCatching { context.startActivity(mail) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Email $contactEmail", color = glass.accentPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!focusMode) {
+                    // Demo Image 4 Header: "Course Curriculum" + "2 / 8 Completed" badge
+                    item(key = "curriculum_header") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                activeLesson.title,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = glass.textPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (session?.settings?.featureToggles?.lessonBookmarks != false) {
-                                IconButton(
-                                    onClick = {
-                                        viewModel.toggleBookmark(
-                                            courseId = courseId,
-                                            courseTitle = course?.title ?: "Course",
-                                            lessonId = activeLesson.id,
-                                            lessonTitle = activeLesson.title,
-                                            current = isBookmarked
-                                        )
-                                    }
-                                ) {
-                                    Icon(
-                                        if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                        contentDescription = "Bookmark",
-                                        tint = if (isBookmarked) CourseHubPalette.AuroraAmber else glass.textSecondary
-                                    )
-                                }
+                            Text("Course Curriculum", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                            if (lessons.isNotEmpty()) {
+                                GlassBadge("$completedLessonsCount / ${lessons.size} Completed", glass.accentPrimary)
                             }
                         }
-                        activeLesson.description?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
-                        }
-                        if (hasAccess) {
-                            PearlPrimaryButton(
-                                text = if (activeLesson.isCompleted) "Completed ✓" else "Mark Lesson Complete",
-                                onClick = {
-                                    viewModel.syncProgress(courseId, activeLesson.id, currentPosSeconds, true)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
                     }
-                }
-            }
-        } else if (!hasAccess) {
-            item(key = "enroll_card_$courseId") {
-                val contactEmail = session?.settings?.contactEmail ?: "accccssss09@gmail.com"
-                val instructions = session?.settings?.enrollInstructions?.ifBlank {
-                    "Contact $contactEmail or message our admin directly in-app to verify and unlock this course."
-                } ?: "Contact $contactEmail to enroll."
 
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassBadge("Manual Enrollment • Instant Unlock", CourseHubPalette.AuroraAmber)
-                        Text(course?.title ?: "Course", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
-                        Text(instructions, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
-                        PearlPrimaryButton(
-                            text = "Direct Chat Admin to Enroll",
-                            icon = Icons.Rounded.Chat,
-                            onClick = onOpenDirectChat,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                val mail = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$contactEmail")).apply {
-                                    putExtra(Intent.EXTRA_SUBJECT, "Course Enrollment Request: ${course?.title}")
-                                }
-                                runCatching { context.startActivity(mail) }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Email $contactEmail", color = CourseHubPalette.AuroraAqua)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!focusMode) {
-            item(key = "curriculum_header") {
-                Text("Curriculum (${lessons.size} lessons)", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
-            }
-            if (lessons.isEmpty()) {
-                item(key = "empty_lessons") {
-                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            "No lessons added yet. In Admin → Courses & Videos, create a Module first, then add a YouTube Lesson inside it.",
-                            color = glass.textSecondary,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            } else {
-                items(lessons, key = { "lesson_${it.id}" }) { lesson ->
-                    val unlocked = (hasAccess || lesson.isPreview) && !lesson.isLocked
-                    val isSelected = selectedLesson?.id == lesson.id
-                    LiquidGlassCard(
-                        onClick = { if (unlocked) selectedLesson = lesson },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    !unlocked -> Icons.Rounded.Lock
-                                    lesson.isCompleted -> Icons.Rounded.CheckCircle
-                                    isSelected -> Icons.Rounded.PlayCircle
-                                    else -> Icons.Rounded.PlayArrow
-                                },
-                                contentDescription = null,
-                                tint = when {
-                                    !unlocked -> glass.textSecondary
-                                    lesson.isCompleted -> CourseHubPalette.AuroraLime
-                                    isSelected -> CourseHubPalette.AuroraAqua
-                                    else -> glass.textPrimary
-                                }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(lesson.moduleTitle, fontSize = 11.sp, color = CourseHubPalette.AuroraViolet, fontWeight = FontWeight.SemiBold)
-                                Text(lesson.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                    if (chapterFolders.isEmpty()) {
+                        item(key = "empty_lessons") {
+                            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    YouTubeUtils.formatDuration(lesson.durationSeconds),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = glass.textSecondary
+                                    "No chapters or lectures published in this course yet.",
+                                    color = glass.textSecondary,
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
                             }
-                            if (lesson.isPreview && !hasAccess) {
-                                GlassBadge("Preview", CourseHubPalette.AuroraLime)
+                        }
+                    } else {
+                        // Read-Only Chapter / Topic Accordion Folder Cards (Demo Image 4)
+                        items(chapterFolders, key = { "folder_${it.moduleId}" }) { folder ->
+                            val isExpanded = folder.moduleId in expandedFolderIds
+                            LiquidGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(14.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                                expandedFolderIds = if (isExpanded) {
+                                                    expandedFolderIds - folder.moduleId
+                                                } else {
+                                                    expandedFolderIds + folder.moduleId
+                                                }
+                                            }
+                                            .padding(vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                                            contentDescription = null,
+                                            tint = glass.accentPrimary,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = folder.moduleTitle,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = glass.textPrimary
+                                            )
+                                            Text(
+                                                text = "${folder.lessons.size} ${if (folder.lessons.size == 1) "Class" else "Classes"} • ${folder.docs.size} ${if (folder.docs.size == 1) "PDF" else "PDFs"}",
+                                                fontSize = 11.5.sp,
+                                                color = glass.textSecondary
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.ChevronRight,
+                                            contentDescription = "Expand chapter",
+                                            tint = glass.textSecondary
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = isExpanded,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut()
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            folder.lessons.forEach { lesson ->
+                                                val unlocked = (hasAccess || lesson.isPreview) && !lesson.isLocked
+                                                val isPlayingNow = activeLesson?.id == lesson.id && canPlayActiveLesson
+                                                val itemBg = if (isPlayingNow) {
+                                                    glass.accentPrimary.copy(alpha = 0.16f)
+                                                } else {
+                                                    glass.elevatedSurface.copy(alpha = 0.55f)
+                                                }
+                                                val itemBorder = if (isPlayingNow) {
+                                                    glass.accentPrimary.copy(alpha = 0.72f)
+                                                } else {
+                                                    glass.glassBorder
+                                                }
+
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .background(itemBg)
+                                                        .waterDropletRipple(enabled = unlocked)
+                                                        .border(1.dp, itemBorder, RoundedCornerShape(16.dp))
+                                                        .clickable(enabled = unlocked) {
+                                                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                                            selectedLessonId = lesson.id
+                                                        }
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = when {
+                                                            !unlocked -> Icons.Rounded.Lock
+                                                            isPlayingNow -> Icons.Rounded.PlayCircle
+                                                            else -> Icons.Rounded.PlayArrow
+                                                        },
+                                                        contentDescription = null,
+                                                        tint = when {
+                                                            !unlocked -> glass.textSecondary
+                                                            isPlayingNow -> glass.accentPrimary
+                                                            else -> glass.textPrimary
+                                                        },
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = lesson.title,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = glass.textPrimary,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        val metaText = buildString {
+                                                            append("Video")
+                                                            if (lesson.durationSeconds > 0) {
+                                                                append(" • ${YouTubeUtils.formatDuration(lesson.durationSeconds)}")
+                                                            }
+                                                            if (lesson.isPreview && !hasAccess) {
+                                                                append(" • Free Preview")
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = metaText,
+                                                            fontSize = 11.5.sp,
+                                                            color = if (isPlayingNow) glass.accentPrimary else glass.textSecondary
+                                                        )
+                                                    }
+                                                    when {
+                                                        isPlayingNow -> GlassBadge("Now Playing", glass.accentPrimary)
+                                                        lesson.isCompleted -> Icon(
+                                                            Icons.Rounded.Check,
+                                                            contentDescription = "Completed",
+                                                            tint = CourseHubPalette.AuroraLime,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        lesson.isPreview && !hasAccess -> GlassBadge("Preview", CourseHubPalette.AuroraLime)
+                                                    }
+                                                }
+                                            }
+
+                                            // Read-only Chapter PDFs inside folder
+                                            if (hasAccess) {
+                                                folder.docs.forEach { doc ->
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(16.dp))
+                                                            .background(glass.elevatedSurface.copy(alpha = 0.48f))
+                                                            .waterDropletRipple(enabled = true)
+                                                            .border(1.dp, glass.glassBorder, RoundedCornerShape(16.dp))
+                                                            .clickable {
+                                                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                                                onOpenDocument(doc.id)
+                                                            }
+                                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Description,
+                                                            contentDescription = null,
+                                                            tint = glass.textSecondary,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Text(
+                                                            text = doc.title,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = glass.textPrimary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        GlassBadge(doc.fileType.uppercase(), glass.accentPrimary)
+                                                        if (!doc.localFilePath.isNullOrBlank()) {
+                                                            Icon(
+                                                                Icons.Rounded.Check,
+                                                                contentDescription = "Cached",
+                                                                tint = CourseHubPalette.AuroraLime,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            if (hasAccess && docs.isNotEmpty()) {
-                item(key = "docs_header") {
-                    Text("Course Documents", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
-                }
-                items(docs, key = { "doc_${it.id}" }) { doc ->
-                    LiquidGlassCard(onClick = { onOpenDocument(doc.id) }, modifier = Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = CourseHubPalette.AuroraCoral)
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(doc.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                                Text("${doc.fileType.uppercase()} • ${doc.category}", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
-                            }
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = glass.textSecondary)
-                        }
-                    }
-                }
-            }
-
-            if (hasAccess && activeLesson != null && session?.settings?.featureToggles?.studentNotes != false) {
-                item(key = "notes_card_${activeLesson.id}") {
-                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("My Timestamped Notes", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                            GlassTextField(
-                                value = noteInput,
-                                onValueChange = { noteInput = it },
-                                label = "Add note at ${YouTubeUtils.formatDuration(currentPosSeconds)}",
-                                singleLine = false
-                            )
-                            PrismaticPillButton(
-                                text = "Save Note",
-                                onClick = {
-                                    viewModel.saveNote(courseId, activeLesson.id, noteInput, currentPosSeconds)
-                                    noteInput = ""
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            notes.forEach { n ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = 0.06f))
-                                        .padding(10.dp)
-                                ) {
-                                    GlassBadge(YouTubeUtils.formatDuration(n.timestampSeconds), CourseHubPalette.AuroraAqua)
-                                    Text(n.content, style = MaterialTheme.typography.bodyMedium, color = glass.textPrimary)
+                    if (hasAccess && activeLesson != null && session?.settings?.featureToggles?.studentNotes != false) {
+                        item(key = "notes_card_${activeLesson.id}") {
+                            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("My Timestamped Notes", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                    GlassTextField(
+                                        value = noteInput,
+                                        onValueChange = { noteInput = it },
+                                        label = "Add note at ${YouTubeUtils.formatDuration(currentPosSeconds)}",
+                                        singleLine = false
+                                    )
+                                    PrismaticPillButton(
+                                        text = "Save Note",
+                                        onClick = {
+                                            viewModel.saveNote(courseId, activeLesson.id, noteInput, currentPosSeconds)
+                                            noteInput = ""
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    notes.forEach { n ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.06f))
+                                                .padding(10.dp)
+                                        ) {
+                                            GlassBadge(YouTubeUtils.formatDuration(n.timestampSeconds), glass.accentPrimary)
+                                            Text(n.content, style = MaterialTheme.typography.bodyMedium, color = glass.textPrimary)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
             }
         }
     }

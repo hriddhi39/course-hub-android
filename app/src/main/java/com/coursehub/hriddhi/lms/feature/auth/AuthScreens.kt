@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -13,7 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -130,6 +133,7 @@ fun LoginScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val glass = LocalGlassColors.current
+    val triggerHaptic = rememberSafeHaptic()
     val focusManager = LocalFocusManager.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -223,9 +227,15 @@ fun LoginScreen(
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         Text(
                             text = "Forgot password?",
-                            color = CourseHubPalette.AuroraAqua,
+                            color = glass.accentPrimary,
                             style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.clickable { viewModel.sendPasswordReset(email) }
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    viewModel.sendPasswordReset(email)
+                                }
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
                         )
                     }
 
@@ -258,19 +268,29 @@ fun LoginScreen(
 
                     Row(
                         horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                     ) {
                         Text("New to Course Hub? ", color = glass.textSecondary, style = MaterialTheme.typography.bodyMedium)
                         Text(
                             text = "Create an account",
-                            color = CourseHubPalette.AuroraAqua,
+                            color = glass.accentPrimary,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clickable { onNavigateRegister() }
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    onNavigateRegister()
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
                         )
                     }
                 }
             }
+
+            Spacer(Modifier.height(18.dp))
+            LiquidBrandingFooter()
         }
     }
 }
@@ -282,6 +302,7 @@ fun RegisterScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val glass = LocalGlassColors.current
+    val triggerHaptic = rememberSafeHaptic()
     val focusManager = LocalFocusManager.current
     var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -350,16 +371,23 @@ fun RegisterScreen(
                     )
                     Text(
                         text = "Already have an account? Sign In",
-                        color = CourseHubPalette.AuroraAqua,
+                        color = glass.accentPrimary,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onNavigateLogin() }
-                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                onNavigateLogin()
+                            }
+                            .padding(vertical = 8.dp)
                     )
                 }
             }
+
+            Spacer(Modifier.height(18.dp))
+            LiquidBrandingFooter()
         }
     }
 }
@@ -452,7 +480,7 @@ fun MaintenanceScreen(message: String, onSignOut: () -> Unit) {
                     Icon(Icons.Rounded.Construction, contentDescription = null, tint = CourseHubPalette.AuroraAmber, modifier = Modifier.size(48.dp))
                     Text("Scheduled Maintenance", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
                     Text(message, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary, textAlign = TextAlign.Center)
-                    TextButton(onClick = onSignOut) { Text("Sign Out", color = CourseHubPalette.AuroraAqua) }
+                    TextButton(onClick = onSignOut) { Text("Sign Out", color = glass.accentPrimary) }
                 }
             }
         }

@@ -13,9 +13,23 @@ import javax.inject.Singleton
 
 private val Context.dataStore by preferencesDataStore(name = "coursehub_preferences")
 
+enum class GlassAccentTint(val wire: String, val label: String) {
+    AURORA_AQUA("aqua", "Aurora Aqua"),
+    ROYAL_VIOLET("violet", "Royal Violet"),
+    EMERALD_MINT("emerald", "Emerald Mint");
+
+    companion object {
+        fun fromWire(wire: String?): GlassAccentTint =
+            entries.firstOrNull { it.wire.equals(wire, ignoreCase = true) } ?: AURORA_AQUA
+    }
+}
+
 data class AppPreferencesState(
     val darkTheme: Boolean = true,
     val reducedMotion: Boolean = false,
+    val hapticsEnabled: Boolean = true,
+    val privacyBlurEnabled: Boolean = false,
+    val accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
     val pushMessagesEnabled: Boolean = true,
     val pushAnnouncementsEnabled: Boolean = true,
     val lastKnownFcmToken: String = ""
@@ -28,6 +42,9 @@ class UserPreferences @Inject constructor(
     private object Keys {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val PRIVACY_BLUR = booleanPreferencesKey("privacy_blur")
+        val ACCENT_TINT = stringPreferencesKey("accent_tint")
         val PUSH_MESSAGES = booleanPreferencesKey("push_messages")
         val PUSH_ANNOUNCEMENTS = booleanPreferencesKey("push_announcements")
         val LAST_FCM_TOKEN = stringPreferencesKey("last_fcm_token")
@@ -37,6 +54,9 @@ class UserPreferences @Inject constructor(
         AppPreferencesState(
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            privacyBlurEnabled = prefs[Keys.PRIVACY_BLUR] ?: false,
+            accentTint = prefs[Keys.ACCENT_TINT] ?: GlassAccentTint.AURORA_AQUA.wire,
             pushMessagesEnabled = prefs[Keys.PUSH_MESSAGES] ?: true,
             pushAnnouncementsEnabled = prefs[Keys.PUSH_ANNOUNCEMENTS] ?: true,
             lastKnownFcmToken = prefs[Keys.LAST_FCM_TOKEN] ?: ""
@@ -49,6 +69,18 @@ class UserPreferences @Inject constructor(
 
     suspend fun setReducedMotion(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setPrivacyBlurEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PRIVACY_BLUR] = enabled }
+    }
+
+    suspend fun setAccentTint(tintWire: String) {
+        context.dataStore.edit { it[Keys.ACCENT_TINT] = GlassAccentTint.fromWire(tintWire).wire }
     }
 
     suspend fun setPushMessagesEnabled(enabled: Boolean) {

@@ -2,6 +2,7 @@ package com.coursehub.hriddhi.lms.core.designsystem
 
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,15 +18,17 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.coursehub.hriddhi.lms.core.preferences.GlassAccentTint
 
 object CourseHubPalette {
-    // Deep Obsidian-Indigo base for true Liquid Glass refraction
     val Obsidian950 = Color(0xFF050814)
     val Obsidian900 = Color(0xFF0A1024)
     val Obsidian850 = Color(0xFF111A36)
@@ -38,11 +41,9 @@ object CourseHubPalette {
     val DarkTextPrimary = Color(0xFFF8FAFC)
     val DarkTextSecondary = Color(0xFFB4C3DC)
 
-    // Luminous Pearl CTA
     val PearlWhite = Color(0xFFF8FAFC)
     val PearlInk = Color(0xFF0B1120)
 
-    // Refined Prismatic Accents
     val AuroraLime = Color(0xFFA3E635)
     val AuroraMint = Color(0xFF34D399)
     val AuroraAqua = Color(0xFF38BDF8)
@@ -68,26 +69,29 @@ data class GlassColors(
     val aura1: Color,
     val aura2: Color,
     val aura3: Color,
-    val aura4: Color
+    val aura4: Color,
+    val accentPrimary: Color = CourseHubPalette.AuroraAqua,
+    val accentSecondary: Color = CourseHubPalette.AuroraViolet
 )
 
 private val DarkGlassColors = GlassColors(
     isDark = true,
     baseBg = CourseHubPalette.Obsidian950,
-    // True translucent water-glass layers so ambient liquid orbs refract clearly through cards
     cardGradientStart = Color(0x2EFFFFFF),
     cardGradientMid = Color(0x5216234A),
     cardGradientEnd = Color(0x7A0A1128),
-    topGloss = Color(0x24FFFFFF),
+    topGloss = Color(0x28FFFFFF),
     elevatedSurface = Color(0x88101A38),
     glassBorder = Color(0x38FFFFFF),
-    specularHighlight = Color(0x6BFFFFFF),
+    specularHighlight = Color(0x75FFFFFF),
     textPrimary = CourseHubPalette.DarkTextPrimary,
     textSecondary = CourseHubPalette.DarkTextSecondary,
     aura1 = CourseHubPalette.AuroraIndigo.copy(alpha = 0.44f),
     aura2 = CourseHubPalette.AuroraAqua.copy(alpha = 0.34f),
     aura3 = CourseHubPalette.AuroraViolet.copy(alpha = 0.36f),
-    aura4 = CourseHubPalette.AuroraMint.copy(alpha = 0.20f)
+    aura4 = CourseHubPalette.AuroraMint.copy(alpha = 0.20f),
+    accentPrimary = CourseHubPalette.AuroraAqua,
+    accentSecondary = CourseHubPalette.AuroraViolet
 )
 
 private val LightGlassColors = GlassColors(
@@ -105,11 +109,29 @@ private val LightGlassColors = GlassColors(
     aura1 = CourseHubPalette.AuroraIndigo.copy(alpha = 0.28f),
     aura2 = CourseHubPalette.AuroraAqua.copy(alpha = 0.32f),
     aura3 = CourseHubPalette.AuroraViolet.copy(alpha = 0.24f),
-    aura4 = CourseHubPalette.AuroraMint.copy(alpha = 0.22f)
+    aura4 = CourseHubPalette.AuroraMint.copy(alpha = 0.22f),
+    accentPrimary = Color(0xFF0284C7),
+    accentSecondary = Color(0xFF7C3AED)
 )
 
 val LocalGlassColors = compositionLocalOf { DarkGlassColors }
 val LocalReducedMotion = compositionLocalOf { false }
+val LocalHapticsEnabled = compositionLocalOf { true }
+val LocalPrivacyBlur = compositionLocalOf { false }
+val LocalAccentTint = compositionLocalOf { GlassAccentTint.AURORA_AQUA }
+
+@Composable
+fun rememberSafeHaptic(): (HapticFeedbackType) -> Unit {
+    val haptic = LocalHapticFeedback.current
+    val enabled = LocalHapticsEnabled.current
+    return remember(haptic, enabled) {
+        { type ->
+            if (enabled) {
+                haptic.performHapticFeedback(type)
+            }
+        }
+    }
+}
 
 private val DarkColorScheme = darkColorScheme(
     primary = CourseHubPalette.AuroraAqua,
@@ -198,10 +220,36 @@ private val CourseHubShapes = Shapes(
     extraLarge = RoundedCornerShape(32.dp)
 )
 
+private fun applyAccentTint(base: GlassColors, tint: GlassAccentTint): GlassColors {
+    val isDark = base.isDark
+    return when (tint) {
+        GlassAccentTint.AURORA_AQUA -> base
+        GlassAccentTint.ROYAL_VIOLET -> base.copy(
+            aura1 = CourseHubPalette.AuroraViolet.copy(alpha = if (isDark) 0.48f else 0.30f),
+            aura2 = CourseHubPalette.AuroraIndigo.copy(alpha = if (isDark) 0.38f else 0.28f),
+            aura3 = CourseHubPalette.AuroraCoral.copy(alpha = if (isDark) 0.28f else 0.20f),
+            aura4 = CourseHubPalette.AuroraAqua.copy(alpha = if (isDark) 0.20f else 0.18f),
+            accentPrimary = if (isDark) CourseHubPalette.AuroraViolet else Color(0xFF7C3AED),
+            accentSecondary = if (isDark) CourseHubPalette.AuroraAqua else Color(0xFF2563EB)
+        )
+        GlassAccentTint.EMERALD_MINT -> base.copy(
+            aura1 = CourseHubPalette.AuroraMint.copy(alpha = if (isDark) 0.42f else 0.30f),
+            aura2 = CourseHubPalette.AuroraAqua.copy(alpha = if (isDark) 0.32f else 0.26f),
+            aura3 = CourseHubPalette.AuroraLime.copy(alpha = if (isDark) 0.26f else 0.22f),
+            aura4 = CourseHubPalette.AuroraIndigo.copy(alpha = if (isDark) 0.24f else 0.18f),
+            accentPrimary = if (isDark) CourseHubPalette.AuroraMint else Color(0xFF059669),
+            accentSecondary = if (isDark) CourseHubPalette.AuroraAqua else Color(0xFF0284C7)
+        )
+    }
+}
+
 @Composable
 fun CourseHubTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     userReducedMotion: Boolean = false,
+    hapticsEnabled: Boolean = true,
+    privacyBlurEnabled: Boolean = false,
+    accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -214,24 +262,51 @@ fun CourseHubTheme(
             ) == 0f
         }.getOrDefault(false)
     }
+    val effectiveReducedMotion = userReducedMotion || systemReducedMotion
+    val resolvedTint = remember(accentTint) { GlassAccentTint.fromWire(accentTint) }
 
-    val targetGlass = if (darkTheme) DarkGlassColors else LightGlassColors
-    val animBaseBg by animateColorAsState(targetGlass.baseBg, tween(320), label = "baseBg")
-    val animTextPrimary by animateColorAsState(targetGlass.textPrimary, tween(320), label = "textP")
-    val animTextSecondary by animateColorAsState(targetGlass.textSecondary, tween(320), label = "textS")
+    val targetGlass = remember(darkTheme, resolvedTint) {
+        applyAccentTint(if (darkTheme) DarkGlassColors else LightGlassColors, resolvedTint)
+    }
+    val colorSpec = if (effectiveReducedMotion) snap<Color>() else tween<Color>(320)
+
+    val animBaseBg by animateColorAsState(targetGlass.baseBg, colorSpec, label = "baseBg")
+    val animTextPrimary by animateColorAsState(targetGlass.textPrimary, colorSpec, label = "textP")
+    val animTextSecondary by animateColorAsState(targetGlass.textSecondary, colorSpec, label = "textS")
+    val animAura1 by animateColorAsState(targetGlass.aura1, colorSpec, label = "aura1")
+    val animAura2 by animateColorAsState(targetGlass.aura2, colorSpec, label = "aura2")
+    val animAura3 by animateColorAsState(targetGlass.aura3, colorSpec, label = "aura3")
+    val animAura4 by animateColorAsState(targetGlass.aura4, colorSpec, label = "aura4")
+    val animAccentPrimary by animateColorAsState(targetGlass.accentPrimary, colorSpec, label = "accentP")
+    val animAccentSecondary by animateColorAsState(targetGlass.accentSecondary, colorSpec, label = "accentS")
 
     val glassColors = targetGlass.copy(
         baseBg = animBaseBg,
         textPrimary = animTextPrimary,
-        textSecondary = animTextSecondary
+        textSecondary = animTextSecondary,
+        aura1 = animAura1,
+        aura2 = animAura2,
+        aura3 = animAura3,
+        aura4 = animAura4,
+        accentPrimary = animAccentPrimary,
+        accentSecondary = animAccentSecondary
     )
+
+    val dynamicColorScheme = if (darkTheme) {
+        DarkColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
+    } else {
+        LightColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
+    }
 
     CompositionLocalProvider(
         LocalGlassColors provides glassColors,
-        LocalReducedMotion provides (userReducedMotion || systemReducedMotion)
+        LocalReducedMotion provides effectiveReducedMotion,
+        LocalHapticsEnabled provides hapticsEnabled,
+        LocalPrivacyBlur provides privacyBlurEnabled,
+        LocalAccentTint provides resolvedTint
     ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
+            colorScheme = dynamicColorScheme,
             typography = CourseHubTypography,
             shapes = CourseHubShapes,
             content = content

@@ -2,14 +2,17 @@ package com.coursehub.hriddhi.lms.core.designsystem
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -18,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +47,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -53,54 +58,166 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.floor
+import kotlin.math.sin
 
-/**
- * Isolated GPU-only Ambient Liquid Aura layer.
- * Smooth, visibly flowing multi-orb aurora with ZERO recomposition of child screens.
- */
+fun Modifier.waterDropletRipple(
+    enabled: Boolean = true,
+    rippleTint: Color? = null
+): Modifier = composed {
+    val reducedMotion = LocalReducedMotion.current
+    val glass = LocalGlassColors.current
+    if (!enabled || reducedMotion) return@composed this
+
+    val scope = rememberCoroutineScope()
+    val touchSpotState = remember { mutableStateOf<Offset?>(null) }
+    val rippleOriginState = remember { mutableStateOf<Offset?>(null) }
+    val rippleAnim = remember { Animatable(0f) }
+    val primaryTint = rippleTint ?: glass.accentPrimary
+    val secondaryTint = glass.accentSecondary
+
+    this
+        .drawWithContent {
+            drawContent()
+
+            val spot = touchSpotState.value
+            if (spot != null) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryTint.copy(alpha = 0.26f),
+                            secondaryTint.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        center = spot,
+                        radius = size.maxDimension * 0.56f
+                    ),
+                    center = spot,
+                    radius = size.maxDimension * 0.56f
+                )
+            }
+
+            val origin = rippleOriginState.value
+            val p = rippleAnim.value
+            if (origin != null && p > 0.001f && p < 0.999f) {
+                val maxR = size.maxDimension * 0.82f
+                val fade = (1f - p).coerceIn(0f, 1f)
+
+                val flashAlpha = fade * fade * 0.24f
+                val flashRadius = (maxR * 0.42f * (0.35f + p)).coerceAtLeast(12f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = flashAlpha),
+                            primaryTint.copy(alpha = flashAlpha * 0.85f),
+                            Color.Transparent
+                        ),
+                        center = origin,
+                        radius = flashRadius
+                    ),
+                    center = origin,
+                    radius = flashRadius
+                )
+
+                val r1 = (maxR * p).coerceAtLeast(4f)
+                val stroke1 = (3.0.dp.toPx() * (1f - p * 0.65f)).coerceAtLeast(1f)
+                drawCircle(
+                    color = primaryTint.copy(alpha = fade * 0.52f),
+                    radius = r1,
+                    center = origin,
+                    style = Stroke(width = stroke1)
+                )
+
+                val p2 = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                if (p2 > 0.01f) {
+                    val fade2 = (1f - p2).coerceIn(0f, 1f)
+                    val r2 = (maxR * 0.68f * p2).coerceAtLeast(3f)
+                    val stroke2 = (1.8.dp.toPx() * (1f - p2 * 0.55f)).coerceAtLeast(0.8f)
+                    drawCircle(
+                        color = Color.White.copy(alpha = fade2 * 0.44f),
+                        radius = r2,
+                        center = origin,
+                        style = Stroke(width = stroke2)
+                    )
+                }
+            }
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val pos = down.position
+                touchSpotState.value = pos
+                rippleOriginState.value = pos
+                scope.launch {
+                    rippleAnim.snapTo(0f)
+                    rippleAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
+                    )
+                }
+                waitForUpOrCancellation()
+                touchSpotState.value = null
+            }
+        }
+}
+
 @Composable
 private fun AmbientLiquidAuraLayer() {
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
-    val transition = rememberInfiniteTransition(label = "liquidAura")
-    val driftState = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "auraDrift"
-    )
-    val pulseState = transition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "auraPulse"
-    )
+
+    val driftState: State<Float>
+    val pulseState: State<Float>
+
+    if (reducedMotion) {
+        driftState = remember { mutableFloatStateOf(0.35f) }
+        pulseState = remember { mutableFloatStateOf(1f) }
+    } else {
+        val transition = rememberInfiniteTransition(label = "liquidAura")
+        driftState = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 9000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "auraDrift"
+        )
+        pulseState = transition.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 6500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "auraPulse"
+        )
+    }
 
     Spacer(
         modifier = Modifier
             .fillMaxSize()
             .drawBehind {
-                val t = if (reducedMotion) 0.35f else driftState.value
-                val p = if (reducedMotion) 1f else pulseState.value
+                val t = driftState.value
+                val p = pulseState.value
                 val w = size.width
                 val h = size.height
 
@@ -156,11 +273,6 @@ fun LiquidAmbientBackground(
     }
 }
 
-/**
- * True Multi-Layer Liquid Water-Glass Card with GPU-only Touch RGB Spotlight + Spring Press:
- * - Touch spotlight reads state strictly inside drawWithContent (zero recomposition!)
- * - Non-consuming pointerInput ensures butter-smooth scrolling & horizontal swiping.
- */
 @Composable
 fun LiquidGlassCard(
     modifier: Modifier = Modifier,
@@ -171,16 +283,18 @@ fun LiquidGlassCard(
 ) {
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
-    val haptic = LocalHapticFeedback.current
+    val triggerHaptic = rememberSafeHaptic()
     val shape: Shape = RoundedCornerShape(cornerRadius)
 
     val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
     val isPressed = interactionSource?.collectIsPressedAsState()?.value ?: false
-    val touchSpotState = remember { mutableStateOf<Offset?>(null) }
 
     val scaleState = animateFloatAsState(
         targetValue = if (isPressed && !reducedMotion) 0.97f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
+        animationSpec = if (reducedMotion) snap() else spring(
+            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = Spring.DampingRatioMediumBouncy
+        ),
         label = "glassCardScale"
     )
 
@@ -189,8 +303,8 @@ fun LiquidGlassCard(
             colors = listOf(
                 glass.specularHighlight,
                 glass.glassBorder,
-                CourseHubPalette.AuroraAqua.copy(alpha = if (glass.isDark) 0.34f else 0.22f),
-                CourseHubPalette.AuroraViolet.copy(alpha = if (glass.isDark) 0.24f else 0.14f)
+                glass.accentPrimary.copy(alpha = if (glass.isDark) 0.36f else 0.24f),
+                glass.accentSecondary.copy(alpha = if (glass.isDark) 0.26f else 0.16f)
             )
         )
     }
@@ -198,7 +312,7 @@ fun LiquidGlassCard(
     Box(
         modifier = modifier
             .graphicsLayer {
-                if (onClick != null) {
+                if (onClick != null && !reducedMotion) {
                     val s = scaleState.value
                     scaleX = s
                     scaleY = s
@@ -230,45 +344,15 @@ fun LiquidGlassCard(
                     )
                 }
             }
-            .drawWithContent {
-                drawContent()
-                val spot = touchSpotState.value
-                if (spot != null && !reducedMotion) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                CourseHubPalette.AuroraAqua.copy(alpha = 0.28f),
-                                CourseHubPalette.AuroraViolet.copy(alpha = 0.16f),
-                                Color.Transparent
-                            ),
-                            center = spot,
-                            radius = size.maxDimension * 0.62f
-                        ),
-                        center = spot,
-                        radius = size.maxDimension * 0.62f
-                    )
-                }
-            }
+            .waterDropletRipple(enabled = true)
             .border(1.dp, borderBrush, shape)
-            .then(
-                if (!reducedMotion && onClick != null) {
-                    Modifier.pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            touchSpotState.value = down.position
-                            waitForUpOrCancellation()
-                            touchSpotState.value = null
-                        }
-                    }
-                } else Modifier
-            )
             .then(
                 if (onClick != null && interactionSource != null) {
                     Modifier.clickable(
                         interactionSource = interactionSource,
                         indication = null
                     ) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        triggerHaptic(HapticFeedbackType.TextHandleMove)
                         onClick()
                     }
                 } else Modifier
@@ -278,28 +362,169 @@ fun LiquidGlassCard(
     )
 }
 
-/**
- * Animated Spinning Refresh IconButton with haptic feedback.
- */
+@Composable
+fun LiquidDropletSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val glass = LocalGlassColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val triggerHaptic = rememberSafeHaptic()
+    val scope = rememberCoroutineScope()
+
+    val fraction by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = if (reducedMotion) snap() else spring(
+            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = Spring.DampingRatioMediumBouncy
+        ),
+        label = "dropletSwitchFraction"
+    )
+    val rippleAnim = remember { Animatable(0f) }
+
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) {
+            glass.accentPrimary.copy(alpha = if (glass.isDark) 0.42f else 0.34f)
+        } else {
+            if (glass.isDark) Color.White.copy(alpha = 0.12f) else Color(0x260F172A)
+        },
+        animationSpec = if (reducedMotion) snap() else tween(240),
+        label = "dropletTrackColor"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) glass.accentPrimary.copy(alpha = 0.80f) else glass.glassBorder,
+        animationSpec = if (reducedMotion) snap() else tween(240),
+        label = "dropletBorderColor"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minWidth = 56.dp, minHeight = 44.dp)
+            .clickable(
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                if (!reducedMotion) {
+                    scope.launch {
+                        rippleAnim.snapTo(0f)
+                        rippleAnim.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+                    }
+                }
+                onCheckedChange(!checked)
+            }
+    ) {
+        Canvas(
+            modifier = Modifier
+                .width(54.dp)
+                .height(30.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val cornerR = h / 2f
+            val alphaMult = if (enabled) 1f else 0.45f
+
+            drawRoundRect(
+                color = trackColor.copy(alpha = trackColor.alpha * alphaMult),
+                cornerRadius = CornerRadius(cornerR, cornerR)
+            )
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.22f * alphaMult), Color.Transparent),
+                    startY = 0f,
+                    endY = h * 0.55f
+                ),
+                size = Size(w, h * 0.55f),
+                cornerRadius = CornerRadius(cornerR, cornerR)
+            )
+            drawRoundRect(
+                color = borderColor.copy(alpha = borderColor.alpha * alphaMult),
+                cornerRadius = CornerRadius(cornerR, cornerR),
+                style = Stroke(width = 1.2.dp.toPx())
+            )
+
+            val clampedF = fraction.coerceIn(0f, 1f)
+            val pad = 3.5.dp.toPx()
+            val baseRadius = (h / 2f) - pad
+            val travel = w - (pad + baseRadius) * 2f
+            val centerX = pad + baseRadius + travel * clampedF
+            val centerY = h / 2f
+
+            val motionWave = if (reducedMotion) 0f else sin(clampedF * PI.toFloat()).coerceAtLeast(0f)
+            val rx = baseRadius * (1f + motionWave * 0.34f)
+            val ry = baseRadius * (1f - motionWave * 0.14f)
+
+            val rp = rippleAnim.value
+            if (!reducedMotion && rp > 0.001f && rp < 0.999f) {
+                val rFade = (1f - rp).coerceIn(0f, 1f)
+                val ringR = baseRadius * (1.0f + rp * 1.35f)
+                drawCircle(
+                    color = (if (checked) glass.accentPrimary else Color.White).copy(alpha = rFade * 0.60f),
+                    radius = ringR,
+                    center = Offset(centerX, centerY),
+                    style = Stroke(width = (2.2.dp.toPx() * (1f - rp * 0.5f)).coerceAtLeast(0.8f))
+                )
+            }
+
+            val thumbLeft = centerX - rx
+            val thumbTop = centerY - ry
+            val thumbBrush = Brush.radialGradient(
+                colors = if (checked) {
+                    listOf(Color.White, Color(0xFFE0F7FF), glass.accentPrimary.copy(alpha = 0.85f))
+                } else {
+                    listOf(Color.White, Color(0xFFDDE7F7), Color(0xFF94A3B8))
+                },
+                center = Offset(centerX - rx * 0.28f, centerY - ry * 0.30f),
+                radius = rx * 1.4f
+            )
+            drawRoundRect(
+                brush = thumbBrush,
+                topLeft = Offset(thumbLeft, thumbTop),
+                size = Size(rx * 2f, ry * 2f),
+                cornerRadius = CornerRadius(ry, ry),
+                alpha = alphaMult
+            )
+
+            drawCircle(
+                color = Color.White.copy(alpha = 0.85f * alphaMult),
+                radius = baseRadius * 0.26f,
+                center = Offset(centerX - rx * 0.28f, centerY - ry * 0.28f)
+            )
+        }
+    }
+}
+
 @Composable
 fun AnimatedRefreshButton(
     isRefreshing: Boolean,
     onClick: () -> Unit,
-    tint: Color = CourseHubPalette.AuroraAqua
+    tint: Color = LocalGlassColors.current.accentPrimary
 ) {
-    val haptic = LocalHapticFeedback.current
-    val transition = rememberInfiniteTransition(label = "refreshSpin")
-    val angleState = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = LinearEasing)
-        ),
-        label = "refreshAngle"
-    )
+    val triggerHaptic = rememberSafeHaptic()
+    val reducedMotion = LocalReducedMotion.current
+
+    val angleState: State<Float> = if (reducedMotion || !isRefreshing) {
+        remember { mutableFloatStateOf(0f) }
+    } else {
+        val transition = rememberInfiniteTransition(label = "refreshSpin")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850, easing = LinearEasing)
+            ),
+            label = "refreshAngle"
+        )
+    }
+
     IconButton(
         onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            triggerHaptic(HapticFeedbackType.TextHandleMove)
             onClick()
         }
     ) {
@@ -308,7 +533,7 @@ fun AnimatedRefreshButton(
             contentDescription = "Refresh",
             tint = tint,
             modifier = Modifier.graphicsLayer {
-                rotationZ = if (isRefreshing) angleState.value else 0f
+                rotationZ = if (isRefreshing && !reducedMotion) angleState.value else 0f
             }
         )
     }
@@ -322,21 +547,26 @@ fun PrismaticAvatarRing(
 ) {
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
-    val transition = rememberInfiniteTransition(label = "prismRing")
-    val angleState = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4800, easing = LinearEasing)
-        ),
-        label = "prismAngle"
-    )
 
-    val sweepColors = remember {
+    val angleState: State<Float> = if (reducedMotion) {
+        remember { mutableFloatStateOf(25f) }
+    } else {
+        val transition = rememberInfiniteTransition(label = "prismRing")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4800, easing = LinearEasing)
+            ),
+            label = "prismAngle"
+        )
+    }
+
+    val sweepColors = remember(glass) {
         listOf(
             CourseHubPalette.AuroraLime,
-            CourseHubPalette.AuroraAqua,
-            CourseHubPalette.AuroraViolet,
+            glass.accentPrimary,
+            glass.accentSecondary,
             CourseHubPalette.AuroraAmber,
             CourseHubPalette.AuroraMint,
             CourseHubPalette.AuroraLime
@@ -349,7 +579,7 @@ fun PrismaticAvatarRing(
             .size(size)
             .clip(CircleShape)
             .drawBehind {
-                rotate(if (reducedMotion) 25f else angleState.value) {
+                rotate(angleState.value) {
                     drawCircle(brush = Brush.sweepGradient(sweepColors))
                 }
             }
@@ -379,12 +609,15 @@ fun PearlPrimaryButton(
     icon: ImageVector? = null
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val haptic = LocalHapticFeedback.current
+    val triggerHaptic = rememberSafeHaptic()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled && !reducedMotion) 0.96f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioMediumBouncy),
+        animationSpec = if (reducedMotion) snap() else spring(
+            stiffness = Spring.StiffnessMedium,
+            dampingRatio = Spring.DampingRatioMediumBouncy
+        ),
         label = "pearlScale"
     )
 
@@ -392,8 +625,10 @@ fun PearlPrimaryButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .graphicsLayer {
-                scaleX = scaleState.value
-                scaleY = scaleState.value
+                if (!reducedMotion) {
+                    scaleX = scaleState.value
+                    scaleY = scaleState.value
+                }
             }
             .height(52.dp)
             .clip(RoundedCornerShape(999.dp))
@@ -407,13 +642,14 @@ fun PearlPrimaryButton(
                 ),
                 alpha = if (enabled) 1f else 0.45f
             )
+            .waterDropletRipple(enabled = enabled && !loading, rippleTint = CourseHubPalette.AuroraIndigo)
             .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
             .clickable(
                 enabled = enabled && !loading,
                 interactionSource = interactionSource,
                 indication = null
             ) {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                triggerHaptic(HapticFeedbackType.LongPress)
                 onClick()
             }
             .padding(horizontal = 24.dp)
@@ -460,22 +696,26 @@ fun PrismaticPillButton(
     loading: Boolean = false,
     icon: ImageVector? = null
 ) {
+    val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
-    val haptic = LocalHapticFeedback.current
+    val triggerHaptic = rememberSafeHaptic()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled && !reducedMotion) 0.95f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioMediumBouncy),
+        animationSpec = if (reducedMotion) snap() else spring(
+            stiffness = Spring.StiffnessMedium,
+            dampingRatio = Spring.DampingRatioMediumBouncy
+        ),
         label = "pillScale"
     )
 
-    val gradient = remember {
+    val gradient = remember(glass) {
         Brush.horizontalGradient(
             listOf(
-                CourseHubPalette.AuroraAqua,
+                glass.accentPrimary,
                 CourseHubPalette.AuroraIndigo,
-                CourseHubPalette.AuroraViolet
+                glass.accentSecondary
             )
         )
     }
@@ -484,8 +724,10 @@ fun PrismaticPillButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .graphicsLayer {
-                scaleX = scaleState.value
-                scaleY = scaleState.value
+                if (!reducedMotion) {
+                    scaleX = scaleState.value
+                    scaleY = scaleState.value
+                }
             }
             .height(50.dp)
             .clip(RoundedCornerShape(999.dp))
@@ -493,13 +735,14 @@ fun PrismaticPillButton(
                 brush = gradient,
                 alpha = if (enabled) 1f else 0.45f
             )
+            .waterDropletRipple(enabled = enabled && !loading, rippleTint = Color.White)
             .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
             .clickable(
                 enabled = enabled && !loading,
                 interactionSource = interactionSource,
                 indication = null
             ) {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                triggerHaptic(HapticFeedbackType.LongPress)
                 onClick()
             }
             .padding(horizontal = 22.dp)
@@ -566,7 +809,7 @@ fun GlassTextField(
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
         leadingIcon = leadingIcon?.let {
-            { Icon(it, contentDescription = null, tint = CourseHubPalette.AuroraAqua) }
+            { Icon(it, contentDescription = null, tint = glass.accentPrimary) }
         },
         trailingIcon = if (isPassword) {
             {
@@ -588,10 +831,10 @@ fun GlassTextField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = glass.textPrimary,
             unfocusedTextColor = glass.textPrimary,
-            cursorColor = CourseHubPalette.AuroraAqua,
+            cursorColor = glass.accentPrimary,
             focusedContainerColor = glass.elevatedSurface,
             unfocusedContainerColor = glass.elevatedSurface.copy(alpha = 0.65f),
-            focusedBorderColor = CourseHubPalette.AuroraAqua,
+            focusedBorderColor = glass.accentPrimary,
             unfocusedBorderColor = glass.glassBorder
         ),
         modifier = modifier.fillMaxWidth()
@@ -608,6 +851,7 @@ fun <T> GlassDropdownSelector(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassColors.current
+    val triggerHaptic = rememberSafeHaptic()
     var expanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxWidth()) {
@@ -618,8 +862,12 @@ fun <T> GlassDropdownSelector(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(glass.elevatedSurface.copy(alpha = 0.72f))
+                .waterDropletRipple(enabled = true)
                 .border(1.dp, glass.glassBorder, RoundedCornerShape(18.dp))
-                .clickable { expanded = true }
+                .clickable {
+                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                    expanded = true
+                }
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -632,7 +880,7 @@ fun <T> GlassDropdownSelector(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = CourseHubPalette.AuroraAqua)
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = glass.accentPrimary)
         }
 
         DropdownMenu(
@@ -650,6 +898,7 @@ fun <T> GlassDropdownSelector(
                     DropdownMenuItem(
                         text = { Text(itemLabel(item), color = glass.textPrimary) },
                         onClick = {
+                            triggerHaptic(HapticFeedbackType.TextHandleMove)
                             onSelect(item)
                             expanded = false
                         }
@@ -663,7 +912,7 @@ fun <T> GlassDropdownSelector(
 @Composable
 fun GlassBadge(
     text: String,
-    color: Color = CourseHubPalette.AuroraAqua,
+    color: Color = LocalGlassColors.current.accentPrimary,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -671,15 +920,99 @@ fun GlassBadge(
             .clip(RoundedCornerShape(999.dp))
             .background(color.copy(alpha = 0.16f))
             .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
         Text(
             text = text,
             color = color,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
+    }
+}
+
+@Composable
+fun AnimatedStatNumber(
+    value: Int,
+    suffix: String = "",
+    color: Color,
+    style: TextStyle = MaterialTheme.typography.headlineMedium,
+    fontWeight: FontWeight = FontWeight.ExtraBold,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val privacyBlur = LocalPrivacyBlur.current
+    val animatedVal by animateIntAsState(
+        targetValue = value,
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "statCounter"
+    )
+    Text(
+        text = if (privacyBlur) "•••" else "$animatedVal$suffix",
+        color = color,
+        style = style.copy(fontFeatureSettings = "tnum"),
+        fontWeight = fontWeight,
+        maxLines = 1,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun LiquidBrandingFooter(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val glass = LocalGlassColors.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = if (compact) 4.dp else 10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    if (glass.isDark) Color(0x660E1834) else Color(0xB8FFFFFF)
+                )
+                .border(
+                    1.dp,
+                    Brush.horizontalGradient(
+                        listOf(
+                            glass.accentPrimary.copy(alpha = 0.45f),
+                            glass.glassBorder,
+                            glass.accentSecondary.copy(alpha = 0.45f)
+                        )
+                    ),
+                    RoundedCornerShape(999.dp)
+                )
+                .padding(
+                    horizontal = if (compact) 14.dp else 18.dp,
+                    vertical = if (compact) 6.dp else 8.dp
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(glass.accentPrimary)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Developed by Hriddhi, Owned by Lucifer",
+                color = glass.textPrimary.copy(alpha = 0.90f),
+                fontSize = if (compact) 11.sp else 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.2.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -691,15 +1024,19 @@ fun GlassShimmerSkeleton(
 ) {
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val shiftState = transition.animateFloat(
-        initialValue = -300f,
-        targetValue = 900f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing)
-        ),
-        label = "shimmerShift"
-    )
+    val shiftState: State<Float> = if (reducedMotion) {
+        remember { mutableFloatStateOf(0f) }
+    } else {
+        val transition = rememberInfiniteTransition(label = "shimmer")
+        transition.animateFloat(
+            initialValue = -300f,
+            targetValue = 900f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing)
+            ),
+            label = "shimmerShift"
+        )
+    }
     val base = if (glass.isDark) Color.White.copy(alpha = 0.06f) else Color(0x180F172A)
     val highlight = if (glass.isDark) Color.White.copy(alpha = 0.15f) else Color(0x30FFFFFF)
     Box(
@@ -731,10 +1068,11 @@ fun DynamicGlassToast(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = LocalReducedMotion.current
     AnimatedVisibility(
         visible = !message.isNullOrBlank(),
-        enter = slideInVertically { -it } + fadeIn(),
-        exit = slideOutVertically { -it } + fadeOut(),
+        enter = if (reducedMotion) fadeIn(snap()) else slideInVertically { -it } + fadeIn(),
+        exit = if (reducedMotion) fadeOut(snap()) else slideOutVertically { -it } + fadeOut(),
         modifier = modifier
     ) {
         val accent = if (isError) CourseHubPalette.AuroraCoral else CourseHubPalette.AuroraLime
@@ -743,8 +1081,8 @@ fun DynamicGlassToast(
             modifier = Modifier
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(LocalGlassColors.current.baseBg.copy(alpha = 0.92f))
-                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                .background(LocalGlassColors.current.baseBg.copy(alpha = 0.94f))
+                .border(1.dp, accent.copy(alpha = 0.58f), RoundedCornerShape(999.dp))
                 .clickable { onDismiss() }
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
@@ -768,10 +1106,11 @@ fun DynamicGlassToast(
 
 @Composable
 fun OfflineStatusBanner(isOffline: Boolean, pendingSyncCount: Int) {
+    val reducedMotion = LocalReducedMotion.current
     AnimatedVisibility(
         visible = isOffline || pendingSyncCount > 0,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut()
+        enter = if (reducedMotion) fadeIn(snap()) else expandVertically() + fadeIn(),
+        exit = if (reducedMotion) fadeOut(snap()) else shrinkVertically() + fadeOut()
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -781,12 +1120,12 @@ fun OfflineStatusBanner(isOffline: Boolean, pendingSyncCount: Int) {
                 .clip(RoundedCornerShape(16.dp))
                 .background(
                     if (isOffline) CourseHubPalette.AuroraAmber.copy(alpha = 0.2f)
-                    else CourseHubPalette.AuroraAqua.copy(alpha = 0.18f)
+                    else LocalGlassColors.current.accentPrimary.copy(alpha = 0.18f)
                 )
                 .border(
                     1.dp,
                     if (isOffline) CourseHubPalette.AuroraAmber.copy(alpha = 0.45f)
-                    else CourseHubPalette.AuroraAqua.copy(alpha = 0.45f),
+                    else LocalGlassColors.current.accentPrimary.copy(alpha = 0.45f),
                     RoundedCornerShape(16.dp)
                 )
                 .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -794,7 +1133,7 @@ fun OfflineStatusBanner(isOffline: Boolean, pendingSyncCount: Int) {
             Icon(
                 imageVector = Icons.Rounded.WifiOff,
                 contentDescription = null,
-                tint = if (isOffline) CourseHubPalette.AuroraAmber else CourseHubPalette.AuroraAqua,
+                tint = if (isOffline) CourseHubPalette.AuroraAmber else LocalGlassColors.current.accentPrimary,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(8.dp))
@@ -823,17 +1162,33 @@ fun GlassFloatingNavBar(
     items: List<GlassNavItem>,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pageOffset: Float? = null
 ) {
     val glass = LocalGlassColors.current
     val reducedMotion = LocalReducedMotion.current
-    val haptic = LocalHapticFeedback.current
+    val triggerHaptic = rememberSafeHaptic()
+    val scope = rememberCoroutineScope()
+    val count = items.size.coerceAtLeast(1)
+
+    val animatedIndex by animateFloatAsState(
+        targetValue = (pageOffset ?: selectedIndex.toFloat()).coerceIn(0f, (count - 1).toFloat()),
+        animationSpec = if (reducedMotion || pageOffset != null) snap() else spring(
+            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = Spring.DampingRatioMediumBouncy
+        ),
+        label = "liquidNavPos"
+    )
+    val effectivePos = if (reducedMotion) selectedIndex.toFloat() else (pageOffset ?: animatedIndex).coerceIn(0f, (count - 1).toFloat())
+
+    val navRippleAnim = remember { Animatable(0f) }
+    var navRippleIndex by remember { mutableIntStateOf(selectedIndex) }
 
     val navBgBrush = remember(glass) {
         Brush.verticalGradient(
             colors = listOf(
-                if (glass.isDark) Color(0x99162246) else Color(0xD9FFFFFF),
-                if (glass.isDark) Color(0xCC0A1128) else Color(0xCCEDF4FF)
+                if (glass.isDark) Color(0xA6162246) else Color(0xE0FFFFFF),
+                if (glass.isDark) Color(0xD60A1128) else Color(0xD4EDF4FF)
             )
         )
     }
@@ -845,9 +1200,7 @@ fun GlassFloatingNavBar(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(30.dp))
@@ -864,85 +1217,149 @@ fun GlassFloatingNavBar(
                 )
                 .padding(horizontal = 6.dp, vertical = 7.dp)
         ) {
-            items.forEachIndexed { index, item ->
-                val selected = index == selectedIndex
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) CourseHubPalette.AuroraIndigo.copy(alpha = 0.44f) else Color.Transparent,
-                    animationSpec = tween(260),
-                    label = "navPillBg"
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val slotW = size.width / count.toFloat()
+                val frac = effectivePos - floor(effectivePos)
+                val liquidStretch = if (reducedMotion) 0f else sin(frac * PI.toFloat()).coerceAtLeast(0f)
+                val pillW = (slotW * (0.92f + liquidStretch * 0.24f)).coerceAtMost(size.width)
+                val pillH = size.height * (1f - liquidStretch * 0.08f)
+                val centerX = (effectivePos + 0.5f) * slotW
+                val left = (centerX - pillW / 2f).coerceIn(0f, (size.width - pillW).coerceAtLeast(0f))
+                val top = (size.height - pillH) / 2f
+                val cr = CornerRadius(22.dp.toPx(), 22.dp.toPx())
+
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            glass.accentPrimary.copy(alpha = if (glass.isDark) 0.34f else 0.26f),
+                            CourseHubPalette.AuroraIndigo.copy(alpha = if (glass.isDark) 0.44f else 0.22f)
+                        ),
+                        startY = top,
+                        endY = top + pillH
+                    ),
+                    topLeft = Offset(left, top),
+                    size = Size(pillW, pillH),
+                    cornerRadius = cr
                 )
-                val iconTint by animateColorAsState(
-                    targetValue = if (selected) CourseHubPalette.AuroraAqua else glass.textSecondary,
-                    animationSpec = tween(260),
-                    label = "navTint"
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                        startY = top,
+                        endY = top + pillH * 0.5f
+                    ),
+                    topLeft = Offset(left + 2f, top + 1f),
+                    size = Size((pillW - 4f).coerceAtLeast(0f), pillH * 0.5f),
+                    cornerRadius = cr
                 )
-                val bounceScale by animateFloatAsState(
-                    targetValue = if (selected && !reducedMotion) 1.12f else 1f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioMediumBouncy),
-                    label = "navBounce"
+                drawRoundRect(
+                    color = glass.accentPrimary.copy(alpha = 0.62f),
+                    topLeft = Offset(left, top),
+                    size = Size(pillW, pillH),
+                    cornerRadius = cr,
+                    style = Stroke(width = 1.dp.toPx())
                 )
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(pillBg)
-                        .then(
-                            if (selected) Modifier.border(
-                                1.dp,
-                                CourseHubPalette.AuroraAqua.copy(alpha = 0.55f),
-                                RoundedCornerShape(22.dp)
-                            ) else Modifier
-                        )
-                        .clickable {
-                            if (!selected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectIndex(index)
-                            }
-                        }
-                        .padding(vertical = 8.dp, horizontal = 4.dp)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = bounceScale
-                                scaleY = bounceScale
-                            }
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = iconTint,
-                                modifier = Modifier.size(21.dp)
-                            )
-                            if (item.badgeCount > 0) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(15.dp)
-                                        .clip(CircleShape)
-                                        .background(CourseHubPalette.AuroraCoral)
-                                ) {
-                                    Text(
-                                        text = if (item.badgeCount > 9) "9+" else "${item.badgeCount}",
-                                        color = Color.White,
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
+                val rp = navRippleAnim.value
+                if (!reducedMotion && rp > 0.001f && rp < 0.999f) {
+                    val rippleCx = (navRippleIndex + 0.5f) * slotW
+                    val rippleCy = size.height / 2f
+                    val rFade = (1f - rp).coerceIn(0f, 1f)
+                    drawCircle(
+                        color = glass.accentPrimary.copy(alpha = rFade * 0.55f),
+                        radius = (slotW * 0.65f * rp).coerceAtLeast(4f),
+                        center = Offset(rippleCx, rippleCy),
+                        style = Stroke(width = (2.dp.toPx() * (1f - rp * 0.6f)).coerceAtLeast(0.8f))
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items.forEachIndexed { index, item ->
+                    val selected = index == selectedIndex
+                    val iconTint by animateColorAsState(
+                        targetValue = if (selected) glass.accentPrimary else glass.textSecondary,
+                        animationSpec = if (reducedMotion) snap() else tween(220),
+                        label = "navTint"
+                    )
+                    val bounceScale by animateFloatAsState(
+                        targetValue = if (selected && !reducedMotion) 1.14f else 1f,
+                        animationSpec = if (reducedMotion) snap() else spring(
+                            stiffness = Spring.StiffnessMedium,
+                            dampingRatio = Spring.DampingRatioMediumBouncy
+                        ),
+                        label = "navBounce"
+                    )
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                if (!reducedMotion) {
+                                    navRippleIndex = index
+                                    scope.launch {
+                                        navRippleAnim.snapTo(0f)
+                                        navRippleAnim.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
+                                    }
+                                }
+                                if (!selected) {
+                                    onSelectIndex(index)
                                 }
                             }
+                            .padding(vertical = 8.dp, horizontal = 4.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier.graphicsLayer {
+                                    if (!reducedMotion) {
+                                        scaleX = bounceScale
+                                        scaleY = bounceScale
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                                if (item.badgeCount > 0) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(CourseHubPalette.AuroraCoral)
+                                    ) {
+                                        Text(
+                                            text = if (item.badgeCount > 9) "9+" else "${item.badgeCount}",
+                                            color = Color.White,
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = item.label,
+                                color = iconTint,
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = item.label,
-                            color = iconTint,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }

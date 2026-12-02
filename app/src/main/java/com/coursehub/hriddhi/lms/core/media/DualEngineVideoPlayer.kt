@@ -78,6 +78,7 @@ fun CourseVideoPlayer(
     onToggleFullscreen: (() -> Unit)? = null,
     onPositionChanged: (Int) -> Unit,
     onLessonCompleted: () -> Unit,
+    onPlayingStateChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     when {
@@ -99,6 +100,7 @@ fun CourseVideoPlayer(
                 onToggleFullscreen = onToggleFullscreen,
                 onPositionChanged = onPositionChanged,
                 onCompleted = onLessonCompleted,
+                onPlayingStateChanged = onPlayingStateChanged,
                 modifier = modifier
             )
         }
@@ -114,6 +116,7 @@ fun CourseVideoPlayer(
                 onToggleFullscreen = onToggleFullscreen,
                 onPositionChanged = onPositionChanged,
                 onCompleted = onLessonCompleted,
+                onPlayingStateChanged = onPlayingStateChanged,
                 modifier = modifier
             )
         }
@@ -275,6 +278,7 @@ private fun YouTubeWebViewGlassPlayer(
     onToggleFullscreen: (() -> Unit)?,
     onPositionChanged: (Int) -> Unit,
     onCompleted: () -> Unit,
+    onPlayingStateChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -308,6 +312,7 @@ private fun YouTubeWebViewGlassPlayer(
             if (!isReady && playerError == null) {
                 isBuffering = false
                 useDirectFallback = true
+                onPlayingStateChanged?.invoke(true)
             }
         }
     }
@@ -476,8 +481,12 @@ private fun YouTubeWebViewGlassPlayer(
                                     },
                                     onStateCb = { state ->
                                         // YT states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
-                                        isPlaying = state == 1
+                                        val nowPlaying = state == 1
+                                        isPlaying = nowPlaying
                                         isBuffering = state == 3
+                                        if (state == 1 || state == 2 || state == 0) {
+                                            onPlayingStateChanged?.invoke(nowPlaying)
+                                        }
                                         if (state == 0) {
                                             isBuffering = false
                                             onPositionChanged(durationSec.toInt())
@@ -747,6 +756,7 @@ private fun Media3DirectPlayer(
     onToggleFullscreen: (() -> Unit)? = null,
     onPositionChanged: (Int) -> Unit,
     onCompleted: () -> Unit,
+    onPlayingStateChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -766,8 +776,13 @@ private fun Media3DirectPlayer(
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
+                    onPlayingStateChanged?.invoke(false)
                     onCompleted()
                 }
+            }
+
+            override fun onIsPlayingChanged(isPlayingNow: Boolean) {
+                onPlayingStateChanged?.invoke(isPlayingNow)
             }
 
             override fun onPlayerError(error: PlaybackException) {

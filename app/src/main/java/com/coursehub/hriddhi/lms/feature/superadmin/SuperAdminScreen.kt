@@ -24,6 +24,8 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class SuperAdminUiState(
+    val isLoading: Boolean = false,
+    val isSaving: Boolean = false,
     val students: List<AdminStudentDto> = emptyList(),
     val auditLogs: List<AdminAuditLogDto> = emptyList(),
     val securityEvents: List<SecurityEventDto> = emptyList(),
@@ -45,14 +47,25 @@ class SuperAdminViewModel @Inject constructor(
         loadAll()
     }
 
-    fun loadAll() {
+    fun loadAll(showToast: Boolean = false) {
         viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
             val users = adminRepository.getStudents().getOrDefault(emptyList())
             adminRepository.getAuditLogs()
                 .onSuccess { res ->
-                    _uiState.update { it.copy(students = users, auditLogs = res.logs, securityEvents = res.securityEvents) }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            students = users,
+                            auditLogs = res.logs,
+                            securityEvents = res.securityEvents
+                        )
+                    }
+                    if (showToast) authRepository.emitToast("Audit & roles refreshed ✓")
                 }
-                .onFailure { e -> _uiState.update { it.copy(students = users, error = e.message) } }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isLoading = false, students = users, error = e.message) }
+                }
         }
     }
 
@@ -62,23 +75,28 @@ class SuperAdminViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, error = null) }
             adminRepository.updateUserRole(userId.trim(), role, mode)
                 .onSuccess {
-                    _uiState.update { it.copy(message = "Role '$role' ${if (mode == "add") "assigned" else "revoked"}.") }
+                    val msg = "Role '$role' ${if (mode == "add") "assigned" else "revoked"}."
+                    _uiState.update { it.copy(isSaving = false, message = msg) }
+                    authRepository.emitToast(msg)
                     loadAll()
                 }
-                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
         }
     }
 
     fun saveSettings(updated: PlatformSettingsDto) {
         viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, error = null) }
             adminRepository.updatePlatformSettings(updated)
                 .onSuccess {
-                    _uiState.update { it.copy(message = "Platform settings & toggles saved live.") }
+                    _uiState.update { it.copy(isSaving = false, message = "Platform settings & toggles saved live.") }
+                    authRepository.emitToast("Live settings saved ✓")
                     session.value?.userId?.let { authRepository.refreshSessionProfile(it) }
                 }
-                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
         }
     }
 }
@@ -130,11 +148,21 @@ fun SuperAdminScreen(
         modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
+                    }
+                    Text("Super Admin Controls", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
                 }
-                Text("Super Admin Controls", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
+                AnimatedRefreshButton(
+                    isRefreshing = state.isLoading,
+                    onClick = { viewModel.loadAll(showToast = true) }
+                )
             }
         }
 
@@ -160,6 +188,7 @@ fun SuperAdminScreen(
                     GlassTextField(banner, { banner = it }, "Global Announcement Banner")
                     PearlPrimaryButton(
                         text = "Save Live Settings",
+                        loading = state.isSaving,
                         onClick = {
                             viewModel.saveSettings(
                                 currentSettings.copy(
@@ -208,6 +237,7 @@ fun SuperAdminScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         PearlPrimaryButton(
                             text = "Assign Role",
+                            loading = state.isSaving,
                             onClick = { viewModel.updateRole(selectedUser?.id.orEmpty(), selectedRole, "add") },
                             modifier = Modifier.weight(1f)
                         )
@@ -229,7 +259,7 @@ fun SuperAdminScreen(
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(log.action, style = MaterialTheme.typography.titleMedium, color = CourseHubPalette.AuroraAqua)
+                        Text(log.action, style = MaterialTheme.typography.titleMedium, color = glass.accentPrimary)
                         GlassBadge(log.result.uppercase(), CourseHubPalette.AuroraLime)
                     }
                     Text("${log.actorEmail ?: "System"} • ${log.targetType}", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
@@ -250,6 +280,10 @@ fun SuperAdminScreen(
                 }
             }
         }
+
+        item {
+            LiquidBrandingFooter(compact = true)
+        }
     }
 }
 
@@ -261,6 +295,6 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(label, color = LocalGlassColors.current.textPrimary, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        LiquidDropletSwitch(checked = checked, onCheckedChange = onChange)
     }
 }

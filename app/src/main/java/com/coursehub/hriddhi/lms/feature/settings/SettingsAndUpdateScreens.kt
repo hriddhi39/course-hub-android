@@ -2,8 +2,11 @@ package com.coursehub.hriddhi.lms.feature.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -12,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -20,6 +24,7 @@ import androidx.lifecycle.viewModelScope
 import com.coursehub.hriddhi.lms.core.config.AppConfig
 import com.coursehub.hriddhi.lms.core.designsystem.*
 import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
+import com.coursehub.hriddhi.lms.core.preferences.GlassAccentTint
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
 import com.coursehub.hriddhi.lms.core.updater.*
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
@@ -81,7 +86,10 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setDarkTheme(enabled: Boolean) = viewModelScope.launch { preferences.setDarkTheme(enabled) }
+    fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setHapticsEnabled(enabled) }
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { preferences.setReducedMotion(enabled) }
+    fun setPrivacyBlur(enabled: Boolean) = viewModelScope.launch { preferences.setPrivacyBlurEnabled(enabled) }
+    fun setAccentTint(wire: String) = viewModelScope.launch { preferences.setAccentTint(wire) }
     fun setPushMessages(enabled: Boolean) = viewModelScope.launch { preferences.setPushMessagesEnabled(enabled) }
     fun setPushAnnouncements(enabled: Boolean) = viewModelScope.launch { preferences.setPushAnnouncementsEnabled(enabled) }
 
@@ -158,6 +166,7 @@ fun SettingsScreen(
     val status by viewModel.status.collectAsState()
     val cacheSize by viewModel.cacheSizeMb.collectAsState()
     val glass = LocalGlassColors.current
+    val triggerHaptic = rememberSafeHaptic()
     val profile = session?.profile
 
     var fullName by remember(profile) { mutableStateOf(profile?.fullName.orEmpty()) }
@@ -165,7 +174,7 @@ fun SettingsScreen(
     var bio by remember(profile) { mutableStateOf(profile?.bio.orEmpty()) }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize().imePadding()
     ) {
@@ -176,7 +185,7 @@ fun SettingsScreen(
         status?.let {
             item {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(it, color = CourseHubPalette.AuroraAqua, style = MaterialTheme.typography.bodyMedium)
+                    Text(it, color = glass.accentPrimary, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -192,7 +201,7 @@ fun SettingsScreen(
                             Text(
                                 "Roles: ${session?.roles?.joinToString { it.wire } ?: "student"}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = CourseHubPalette.AuroraAqua
+                                color = glass.accentPrimary
                             )
                         }
                     }
@@ -210,10 +219,36 @@ fun SettingsScreen(
 
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Liquid Glass & Notifications", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Liquid Glass, Haptics & Motion", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                     SettingSwitchRow("Dark Liquid Glass Theme", prefs.darkTheme, viewModel::setDarkTheme)
-                    SettingSwitchRow("Reduced Motion (Battery / Accessibility)", prefs.reducedMotion, viewModel::setReducedMotion)
+                    SettingSwitchRow("Haptic Feedback (Touch Vibrations)", prefs.hapticsEnabled, viewModel::setHapticsEnabled)
+                    SettingSwitchRow("Reduced Motion (Disable All Animations)", prefs.reducedMotion, viewModel::setReducedMotion)
+                    SettingSwitchRow("Privacy Blur (Mask Statistics)", prefs.privacyBlurEnabled, viewModel::setPrivacyBlur)
+
+                    Spacer(Modifier.height(2.dp))
+                    Text("Liquid Glass Accent Tint", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(GlassAccentTint.entries) { tintOption ->
+                            val isSelected = prefs.accentTint.equals(tintOption.wire, ignoreCase = true)
+                            val badgeColor = when (tintOption) {
+                                GlassAccentTint.AURORA_AQUA -> CourseHubPalette.AuroraAqua
+                                GlassAccentTint.ROYAL_VIOLET -> CourseHubPalette.AuroraViolet
+                                GlassAccentTint.EMERALD_MINT -> CourseHubPalette.AuroraMint
+                            }
+                            GlassBadge(
+                                text = if (isSelected) "✓ ${tintOption.label}" else tintOption.label,
+                                color = if (isSelected) badgeColor else glass.textSecondary,
+                                modifier = Modifier.clickable {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    viewModel.setAccentTint(tintOption.wire)
+                                }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = glass.glassBorder, modifier = Modifier.padding(vertical = 4.dp))
+                    Text("Notifications", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                     SettingSwitchRow("Message Push Notifications", prefs.pushMessagesEnabled, viewModel::setPushMessages)
                     SettingSwitchRow("Announcement Notifications", prefs.pushAnnouncementsEnabled, viewModel::setPushAnnouncements)
                 }
@@ -234,9 +269,9 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.Email, contentDescription = null, tint = CourseHubPalette.AuroraAqua)
+                        Icon(Icons.Rounded.Email, contentDescription = null, tint = glass.accentPrimary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Email Support Desk", color = CourseHubPalette.AuroraAqua)
+                        Text("Email Support Desk", color = glass.accentPrimary)
                     }
                 }
             }
@@ -306,6 +341,11 @@ fun SettingsScreen(
                 Text("Sign Out Securely", color = CourseHubPalette.AuroraCoral)
             }
         }
+
+        item {
+            Spacer(Modifier.height(6.dp))
+            LiquidBrandingFooter()
+        }
     }
 }
 
@@ -317,7 +357,7 @@ private fun SettingSwitchRow(label: String, checked: Boolean, onCheckedChange: (
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(label, color = LocalGlassColors.current.textPrimary, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        LiquidDropletSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

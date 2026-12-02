@@ -393,3 +393,22 @@ data class UserSessionState(
     val requiresPasswordChange: Boolean get() = profile.mustChangePassword
     val isInMaintenance: Boolean get() = settings.maintenanceMode && !isAdmin
 }
+
+@Serializable
+data class StudentLiveActivityDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("is_online") val isOnline: Boolean = false,
+    @SerialName("is_watching") val isWatching: Boolean = false,
+    @SerialName("current_course_id") val currentCourseId: String? = null,
+    @SerialName("current_course_title") val currentCourseTitle: String? = null,
+    @SerialName("current_chapter_title") val currentChapterTitle: String? = null,
+    @SerialName("current_lesson_id") val currentLessonId: String? = null,
+    @SerialName("current_lesson_title") val currentLessonTitle: String? = null,
+    @SerialName("last_active_at") val lastActiveAt: String = "",
+    @SerialName("last_login_at") val lastLoginAt: String? = null,
+    @SerialName("last_watched_course_title") val lastWatchedCourseTitle: String? = null,
+    @SerialName("last_watched_lesson_title") val lastWatchedLessonTitle: String? = null,
+    @SerialName("last_watched_at") val lastWatchedAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String = "",
+    val profiles: ProfileMiniDto? = null
+)

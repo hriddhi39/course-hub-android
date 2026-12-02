@@ -2,10 +2,12 @@ package com.coursehub.hriddhi.lms.data.repository
 
 import android.content.Context
 import android.net.Uri
+import com.coursehub.hriddhi.lms.core.media.YouTubeUtils
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
 import com.coursehub.hriddhi.lms.data.model.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -131,12 +133,29 @@ class AdminRepository @Inject constructor(
         Unit
     }
 
+    suspend fun updateModule(moduleId: String, title: String): Result<Unit> = runCatching {
+        supabase.postgrest["course_modules"].update({
+            set("title", title.trim())
+        }) {
+            filter { eq("id", moduleId) }
+        }
+        Unit
+    }
+
+    suspend fun deleteModule(moduleId: String): Result<Unit> = runCatching {
+        supabase.postgrest["course_modules"].delete {
+            filter { eq("id", moduleId) }
+        }
+        Unit
+    }
+
     suspend fun createLesson(
         courseId: String,
         moduleId: String,
         title: String,
         youtubeUrl: String,
-        isPreview: Boolean
+        isPreview: Boolean,
+        sortOrder: Int = 0
     ): Result<Unit> = runCatching {
         api.performCourseAction(
             AdminCourseActionRequest(
@@ -145,10 +164,56 @@ class AdminRepository @Inject constructor(
                 module_id = moduleId,
                 title = title.trim(),
                 youtube_url = youtubeUrl.trim(),
+                sort_order = sortOrder,
                 is_preview = isPreview,
                 is_published = true
             )
         )
+        Unit
+    }
+
+    suspend fun updateLesson(
+        lessonId: String,
+        title: String,
+        youtubeUrl: String,
+        isPreview: Boolean
+    ): Result<Unit> = runCatching {
+        val cleanUrl = youtubeUrl.trim()
+        val ytId = YouTubeUtils.extractVideoId(cleanUrl)
+        supabase.postgrest["lessons"].update({
+            set("title", title.trim())
+            set("youtube_url", cleanUrl.ifBlank { null })
+            set("youtube_video_id", ytId)
+            set("is_preview", isPreview)
+        }) {
+            filter { eq("id", lessonId) }
+        }
+        Unit
+    }
+
+    suspend fun deleteLesson(lessonId: String): Result<Unit> = runCatching {
+        supabase.postgrest["lessons"].delete {
+            filter { eq("id", lessonId) }
+        }
+        Unit
+    }
+
+    suspend fun swapLessonOrder(
+        firstId: String,
+        firstNewOrder: Int,
+        secondId: String,
+        secondNewOrder: Int
+    ): Result<Unit> = runCatching {
+        supabase.postgrest["lessons"].update({
+            set("sort_order", firstNewOrder)
+        }) {
+            filter { eq("id", firstId) }
+        }
+        supabase.postgrest["lessons"].update({
+            set("sort_order", secondNewOrder)
+        }) {
+            filter { eq("id", secondId) }
+        }
         Unit
     }
 
