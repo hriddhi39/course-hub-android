@@ -26,6 +26,7 @@ data class CachedCourseEntity(
     val completedLessons: Int,
     val totalLessons: Int,
     val lastLessonId: String?,
+    val structureType: String = "single_subject",
     val updatedAtMs: Long
 )
 
@@ -33,12 +34,19 @@ data class CachedCourseEntity(
 data class CachedLessonEntity(
     @PrimaryKey val id: String,
     val courseId: String,
+    val subjectId: String? = null,
+    val subjectTitle: String? = null,
+    val subjectSortOrder: Int = 0,
     val moduleId: String,
     val moduleTitle: String,
+    val moduleSortOrder: Int = 0,
     val title: String,
     val description: String?,
     val youtubeUrl: String?,
     val youtubeVideoId: String?,
+    val slideUrl: String? = null,
+    val slideTitle: String? = null,
+    val documentId: String? = null,
     val durationSeconds: Int,
     val sortOrder: Int,
     val isPreview: Boolean,

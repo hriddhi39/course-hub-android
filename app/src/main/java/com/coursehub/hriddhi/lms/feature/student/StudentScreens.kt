@@ -809,13 +809,26 @@ fun CourseGlassItem(
 private data class StudentChapterFolder(
     val moduleId: String,
     val moduleTitle: String,
+    val subjectId: String?,
+    val subjectTitle: String?,
+    val sortOrder: Int,
     val lessons: List<CachedLessonEntity>,
     val docs: List<CachedDocumentEntity>
 )
 
+private data class StudentSubjectGroup(
+    val subjectId: String,
+    val subjectTitle: String,
+    val sortOrder: Int,
+    val chapters: List<StudentChapterFolder>,
+    val totalLectures: Int
+)
+
 /**
- * Feature 1 — Demo Image 4:
- * Student Classroom with Pure Read-Only Chapter / Topic Accordion Folder View.
+ * Student Classroom with Pure Read-Only Step-by-Step Drill-Down View:
+ * - Multi-Subject courses (e.g. FRB): Course -> Subjects -> Chapters -> Line-by-line Lectures
+ * - Single-Subject courses (e.g. HSC Physics): Course -> Chapters -> Line-by-line Lectures
+ * - Lecture-attached Google Drive Slide Links & Direct PDFs under the Video Player and in Lecture Rows.
  * STRICT RULE: Pure read-only student view with zero admin mutation controls.
  */
 @Composable
@@ -842,15 +855,15 @@ fun CourseDetailAndClassroomScreen(
     val notes by viewModel.lessonNotes.collectAsState()
 
     var selectedLessonId by remember(courseId, initialLessonId) { mutableStateOf(initialLessonId) }
+    var selectedSubjectId by remember(courseId) { mutableStateOf<String?>(null) }
+    var selectedChapterId by remember(courseId) { mutableStateOf<String?>(null) }
+    var didAutoLocateInitial by remember(courseId, initialLessonId) { mutableStateOf(false) }
+
     var noteInput by remember { mutableStateOf("") }
     var currentPosSeconds by remember { mutableIntStateOf(0) }
     var focusMode by remember { mutableStateOf(false) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
     var showCertificateDialog by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = isVideoFullscreen) {
-        isVideoFullscreen = false
-    }
 
     LaunchedEffect(courseId) {
         viewModel.refreshCurriculum(courseId, showToast = false)
@@ -871,6 +884,14 @@ fun CourseDetailAndClassroomScreen(
                 ?: lessons.first()
             selectedLessonId = target.id
         }
+        // If opened with an explicit initialLessonId (e.g. from Bookmark or Continue Learning), drill right to its chapter
+        if (!didAutoLocateInitial && !initialLessonId.isNullOrBlank() && lessons.isNotEmpty()) {
+            lessons.firstOrNull { it.id == initialLessonId }?.let { target ->
+                selectedSubjectId = target.subjectId
+                selectedChapterId = target.moduleId
+                didAutoLocateInitial = true
+            }
+        }
     }
 
     val activeLesson = remember(lessons, selectedLessonId) {
@@ -884,19 +905,24 @@ fun CourseDetailAndClassroomScreen(
         }
     }
 
-    // Group lessons & matching PDFs into Read-Only Accordion Folders
+    // Build Chapters and Subjects hierarchy from cached lessons & docs
     val chapterFolders = remember(lessons, docs) {
         val grouped = lessons.groupBy { it.moduleId }
-        val folders = grouped.entries.mapIndexed { idx, (modId, modLessons) ->
-            val title = modLessons.firstOrNull()?.moduleTitle?.ifBlank { "General / All Classes" } ?: "General / All Classes"
+        val folders = grouped.entries.map { (modId, modLessons) ->
+            val first = modLessons.first()
+            val title = first.moduleTitle.ifBlank { "General / All Classes" }
             val matchedDocs = docs.filter { it.category.equals(title, ignoreCase = true) }
             StudentChapterFolder(
                 moduleId = modId,
                 moduleTitle = title,
+                subjectId = first.subjectId,
+                subjectTitle = first.subjectTitle,
+                sortOrder = first.moduleSortOrder,
                 lessons = modLessons.sortedBy { it.sortOrder },
                 docs = matchedDocs
             )
-        }
+        }.sortedBy { it.sortOrder }
+
         val matchedDocIds = folders.flatMap { f -> f.docs.map { it.id } }.toSet()
         val unmatchedDocs = docs.filterNot { it.id in matchedDocIds }
         if (unmatchedDocs.isNotEmpty()) {
@@ -908,6 +934,9 @@ fun CourseDetailAndClassroomScreen(
                     StudentChapterFolder(
                         moduleId = "general_docs",
                         moduleTitle = "Course Study Materials",
+                        subjectId = null,
+                        subjectTitle = null,
+                        sortOrder = 0,
                         lessons = emptyList(),
                         docs = unmatchedDocs
                     )
@@ -918,12 +947,42 @@ fun CourseDetailAndClassroomScreen(
         }
     }
 
-    var expandedFolderIds by remember(chapterFolders, activeLesson?.moduleId) {
-        mutableStateOf(
-            setOfNotNull(
-                activeLesson?.moduleId ?: chapterFolders.firstOrNull()?.moduleId
+    val subjectGroups = remember(chapterFolders) {
+        val withSubject = chapterFolders.filter { !it.subjectId.isNullOrBlank() }
+        withSubject.groupBy { it.subjectId!! }.map { (sid, chaps) ->
+            val firstLesson = chaps.firstOrNull()?.lessons?.firstOrNull()
+            StudentSubjectGroup(
+                subjectId = sid,
+                subjectTitle = chaps.firstOrNull()?.subjectTitle?.ifBlank { "Subject" } ?: "Subject",
+                sortOrder = firstLesson?.subjectSortOrder ?: 0,
+                chapters = chaps.sortedBy { it.sortOrder },
+                totalLectures = chaps.sumOf { it.lessons.size }
             )
-        )
+        }.sortedBy { it.sortOrder }
+    }
+
+    val isMultiSubject = remember(course?.structureType, subjectGroups.size) {
+        course?.structureType == "multi_subject" && subjectGroups.isNotEmpty() || subjectGroups.isNotEmpty()
+    }
+
+    val activeSubjectGroup = remember(subjectGroups, selectedSubjectId) {
+        subjectGroups.firstOrNull { it.subjectId == selectedSubjectId }
+    }
+    val activeChapterFolder = remember(chapterFolders, selectedChapterId) {
+        chapterFolders.firstOrNull { it.moduleId == selectedChapterId }
+    }
+
+    fun stepBackOrExit() {
+        when {
+            isVideoFullscreen -> isVideoFullscreen = false
+            selectedChapterId != null -> selectedChapterId = null
+            selectedSubjectId != null -> selectedSubjectId = null
+            else -> onBack()
+        }
+    }
+
+    BackHandler(enabled = isVideoFullscreen || selectedChapterId != null || selectedSubjectId != null) {
+        stepBackOrExit()
     }
 
     val hasAccess = course?.isEnrolled == true || session?.isAdmin == true
@@ -939,19 +998,32 @@ fun CourseDetailAndClassroomScreen(
     val canPlayActiveLesson = activeLesson != null && (hasAccess || activeLesson.isPreview) && !activeLesson.isLocked
     val canPlayFallback = !canPlayActiveLesson && hasAccess && descriptionFallbackYtId != null
 
+    fun openExternalSlideUrl(url: String) {
+        val safeUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .then(if (isVideoFullscreen) Modifier.background(Color.Black) else Modifier.imePadding())
     ) {
         if (!isVideoFullscreen) {
+            val subtitlePath = buildList {
+                if (isMultiSubject) add("${subjectGroups.size} Subjects")
+                add("${chapterFolders.size} Chapters")
+                add("${lessons.size} Lectures")
+            }.joinToString(" • ")
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = { stepBackOrExit() }) {
                     Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -964,7 +1036,7 @@ fun CourseDetailAndClassroomScreen(
                     )
                     if (chapterFolders.isNotEmpty() || lessons.isNotEmpty()) {
                         Text(
-                            text = "${chapterFolders.size} ${if (chapterFolders.size == 1) "Unit" else "Units"} • ${lessons.size} ${if (lessons.size == 1) "Lecture" else "Lectures"}",
+                            text = subtitlePath,
                             fontSize = 11.5.sp,
                             color = glass.textSecondary
                         )
@@ -1084,6 +1156,7 @@ fun CourseDetailAndClassroomScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) {
+                // Active Lecture Meta Card + Lecture Slide / PDF Button
                 if (canPlayActiveLesson && activeLesson != null) {
                     item(key = "lesson_meta_${activeLesson.id}") {
                         LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -1093,12 +1166,19 @@ fun CourseDetailAndClassroomScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        activeLesson.title,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = glass.textPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            activeLesson.title,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = glass.textPrimary
+                                        )
+                                        val lessonPath = listOfNotNull(activeLesson.subjectTitle, activeLesson.moduleTitle)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" › ")
+                                        if (lessonPath.isNotBlank()) {
+                                            Text(lessonPath, fontSize = 11.5.sp, color = glass.accentPrimary)
+                                        }
+                                    }
                                     if (session?.settings?.featureToggles?.lessonBookmarks != false) {
                                         IconButton(
                                             onClick = {
@@ -1122,6 +1202,54 @@ fun CourseDetailAndClassroomScreen(
                                 activeLesson.description?.takeIf { it.isNotBlank() }?.let {
                                     Text(it, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                                 }
+
+                                // Lecture-attached Slide (Google Drive Link or Direct PDF)
+                                if (hasAccess && (!activeLesson.slideUrl.isNullOrBlank() || !activeLesson.documentId.isNullOrBlank())) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        activeLesson.slideUrl?.takeIf { it.isNotBlank() }?.let { driveUrl ->
+                                            OutlinedButton(
+                                                onClick = {
+                                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                                    openExternalSlideUrl(driveUrl)
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.Rounded.Link, contentDescription = null, tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = activeLesson.slideTitle?.ifBlank { null } ?: "Open Lecture Slide",
+                                                    color = glass.accentPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        activeLesson.documentId?.takeIf { it.isNotBlank() }?.let { docId ->
+                                            OutlinedButton(
+                                                onClick = {
+                                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                                    onOpenDocument(docId)
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = CourseHubPalette.AuroraMint, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = activeLesson.slideTitle?.ifBlank { null } ?: "View Lecture PDF",
+                                                    color = CourseHubPalette.AuroraMint,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 if (hasAccess) {
                                     PearlPrimaryButton(
                                         text = if (activeLesson.isCompleted) "Completed ✓ (Tap to Unmark)" else "Mark Lesson Complete",
@@ -1169,61 +1297,323 @@ fun CourseDetailAndClassroomScreen(
                 }
 
                 if (!focusMode) {
-                    // Demo Image 4 Header: "Course Curriculum" + "2 / 8 Completed" badge
+                    // Breadcrumb + Progress Header
                     item(key = "curriculum_header") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Course Curriculum", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
-                            if (lessons.isNotEmpty()) {
-                                GlassBadge("$completedLessonsCount / ${lessons.size} Completed", glass.accentPrimary)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                val sectionHeading = when {
+                                    activeChapterFolder != null -> activeChapterFolder.moduleTitle
+                                    activeSubjectGroup != null -> "${activeSubjectGroup.subjectTitle} • Chapters"
+                                    isMultiSubject -> "Subjects"
+                                    else -> "Chapters"
+                                }
+                                Text(
+                                    text = sectionHeading,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (lessons.isNotEmpty()) {
+                                    GlassBadge("$completedLessonsCount / ${lessons.size} Done", glass.accentPrimary)
+                                }
+                            }
+
+                            if (activeSubjectGroup != null || activeChapterFolder != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(glass.elevatedSurface.copy(alpha = 0.65f))
+                                        .clickable { stepBackOrExit() }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ArrowBack, contentDescription = null, tint = glass.accentPrimary, modifier = Modifier.size(14.dp))
+                                    val backLabel = when {
+                                        activeChapterFolder != null && activeSubjectGroup != null ->
+                                            "Back to ${activeSubjectGroup.subjectTitle} Chapters"
+                                        activeChapterFolder != null -> "Back to All Chapters"
+                                        else -> "Back to All Subjects"
+                                    }
+                                    Text(backLabel, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = glass.accentPrimary)
+                                }
                             }
                         }
                     }
 
-                    if (chapterFolders.isEmpty()) {
-                        item(key = "empty_lessons") {
-                            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    "No chapters or lectures published in this course yet.",
-                                    color = glass.textSecondary,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
+                    when {
+                        chapterFolders.isEmpty() -> {
+                            item(key = "empty_lessons") {
+                                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "No chapters or lectures published in this course yet.",
+                                        color = glass.textSecondary,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
                             }
                         }
-                    } else {
-                        // Read-Only Chapter / Topic Accordion Folder Cards (Demo Image 4)
-                        items(chapterFolders, key = { "folder_${it.moduleId}" }) { folder ->
-                            val isExpanded = folder.moduleId in expandedFolderIds
-                            LiquidGlassCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(14.dp)
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+
+                        // =========================================================================
+                        // STEP 3: INSIDE CHAPTER -> LINE-BY-LINE LECTURES + CHAPTER PDFs
+                        // =========================================================================
+                        activeChapterFolder != null -> {
+                            items(activeChapterFolder.lessons.size, key = { idx -> "lec_${activeChapterFolder.lessons[idx].id}" }) { idx ->
+                                val lesson = activeChapterFolder.lessons[idx]
+                                val unlocked = (hasAccess || lesson.isPreview) && !lesson.isLocked
+                                val isPlayingNow = activeLesson?.id == lesson.id && canPlayActiveLesson
+                                val itemBg = if (isPlayingNow) {
+                                    glass.accentPrimary.copy(alpha = 0.16f)
+                                } else {
+                                    glass.elevatedSurface.copy(alpha = 0.55f)
+                                }
+                                val itemBorder = if (isPlayingNow) {
+                                    glass.accentPrimary.copy(alpha = 0.72f)
+                                } else {
+                                    glass.glassBorder
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(itemBg)
+                                        .waterDropletRipple(enabled = unlocked)
+                                        .border(1.dp, itemBorder, RoundedCornerShape(18.dp))
+                                        .clickable(enabled = unlocked) {
+                                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                            selectedLessonId = lesson.id
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = when {
+                                            !unlocked -> Icons.Rounded.Lock
+                                            isPlayingNow -> Icons.Rounded.PlayCircle
+                                            else -> Icons.Rounded.PlayArrow
+                                        },
+                                        contentDescription = null,
+                                        tint = when {
+                                            !unlocked -> glass.textSecondary
+                                            isPlayingNow -> glass.accentPrimary
+                                            else -> glass.textPrimary
+                                        },
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "${idx + 1}. ${lesson.title}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = glass.textPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val metaText = buildString {
+                                            append("Video")
+                                            if (lesson.durationSeconds > 0) {
+                                                append(" • ${YouTubeUtils.formatDuration(lesson.durationSeconds)}")
+                                            }
+                                            if (!lesson.slideUrl.isNullOrBlank()) {
+                                                append(" • Slide Link")
+                                            }
+                                            if (!lesson.documentId.isNullOrBlank()) {
+                                                append(" • PDF")
+                                            }
+                                            if (lesson.isPreview && !hasAccess) {
+                                                append(" • Free Preview")
+                                            }
+                                        }
+                                        Text(
+                                            text = metaText,
+                                            fontSize = 11.5.sp,
+                                            color = if (isPlayingNow) glass.accentPrimary else glass.textSecondary
+                                        )
+                                    }
+
+                                    // Quick Slide / PDF Icon Button per Lecture
+                                    if (hasAccess && !lesson.slideUrl.isNullOrBlank()) {
+                                        IconButton(
+                                            onClick = { openExternalSlideUrl(lesson.slideUrl) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Link, contentDescription = "Open Slide", tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    if (hasAccess && !lesson.documentId.isNullOrBlank()) {
+                                        IconButton(
+                                            onClick = { onOpenDocument(lesson.documentId) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = "View PDF", tint = CourseHubPalette.AuroraMint, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+
+                                    when {
+                                        isPlayingNow -> GlassBadge("Playing", glass.accentPrimary)
+                                        lesson.isCompleted -> Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = "Completed",
+                                            tint = CourseHubPalette.AuroraLime,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        lesson.isPreview && !hasAccess -> GlassBadge("Preview", CourseHubPalette.AuroraLime)
+                                    }
+                                }
+                            }
+
+                            // Read-only Chapter PDFs inside this chapter
+                            if (hasAccess && activeChapterFolder.docs.isNotEmpty()) {
+                                item(key = "chap_docs_hdr") {
+                                    Text(
+                                        "Chapter PDFs & Notes",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = glass.textSecondary
+                                    )
+                                }
+                                items(activeChapterFolder.docs, key = { "doc_${it.id}" }) { doc ->
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(glass.elevatedSurface.copy(alpha = 0.48f))
+                                            .waterDropletRipple(enabled = true)
+                                            .border(1.dp, glass.glassBorder, RoundedCornerShape(16.dp))
                                             .clickable {
                                                 triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                                expandedFolderIds = if (isExpanded) {
-                                                    expandedFolderIds - folder.moduleId
-                                                } else {
-                                                    expandedFolderIds + folder.moduleId
-                                                }
+                                                onOpenDocument(doc.id)
                                             }
-                                            .padding(vertical = 4.dp)
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                                            imageVector = Icons.Rounded.Description,
+                                            contentDescription = null,
+                                            tint = glass.accentPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = doc.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = glass.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        GlassBadge(doc.fileType.uppercase(), glass.accentPrimary)
+                                        if (!doc.localFilePath.isNullOrBlank()) {
+                                            Icon(
+                                                Icons.Rounded.Check,
+                                                contentDescription = "Cached",
+                                                tint = CourseHubPalette.AuroraLime,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // =========================================================================
+                        // STEP 1 (MULTI-SUBJECT): CLEAN SUBJECT CARDS
+                        // =========================================================================
+                        isMultiSubject && activeSubjectGroup == null -> {
+                            items(subjectGroups, key = { "subj_${it.subjectId}" }) { subj ->
+                                LiquidGlassCard(
+                                    onClick = { selectedSubjectId = subj.subjectId },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(16.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MenuBook,
+                                            contentDescription = null,
+                                            tint = glass.accentPrimary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = subj.subjectTitle,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                color = glass.textPrimary
+                                            )
+                                            Text(
+                                                text = "${subj.chapters.size} ${if (subj.chapters.size == 1) "Chapter" else "Chapters"} • ${subj.totalLectures} ${if (subj.totalLectures == 1) "Lecture" else "Lectures"}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = glass.textSecondary
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = "Open Subject",
+                                            tint = glass.textSecondary
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Also show any unassigned chapters if present
+                            val unassigned = chapterFolders.filter { it.subjectId.isNullOrBlank() }
+                            if (unassigned.isNotEmpty()) {
+                                items(unassigned, key = { "unassigned_${it.moduleId}" }) { folder ->
+                                    LiquidGlassCard(
+                                        onClick = { selectedChapterId = folder.moduleId },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(15.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = glass.accentPrimary, modifier = Modifier.size(26.dp))
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(folder.moduleTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = glass.textPrimary)
+                                                Text("${folder.lessons.size} Lectures • ${folder.docs.size} PDFs", fontSize = 12.sp, color = glass.textSecondary)
+                                            }
+                                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = glass.textSecondary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // =========================================================================
+                        // STEP 2 (OR STEP 1 FOR SINGLE-SUBJECT): CLEAN CHAPTER CARDS
+                        // =========================================================================
+                        else -> {
+                            val chaptersToShow = activeSubjectGroup?.chapters ?: chapterFolders
+                            items(chaptersToShow, key = { "chap_${it.moduleId}" }) { folder ->
+                                val completedInChap = folder.lessons.count { it.isCompleted }
+                                LiquidGlassCard(
+                                    onClick = { selectedChapterId = folder.moduleId },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(15.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Folder,
                                             contentDescription = null,
                                             tint = glass.accentPrimary,
                                             modifier = Modifier.size(26.dp)
                                         )
-                                        Spacer(Modifier.width(10.dp))
+                                        Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = folder.moduleTitle,
@@ -1232,149 +1622,17 @@ fun CourseDetailAndClassroomScreen(
                                                 color = glass.textPrimary
                                             )
                                             Text(
-                                                text = "${folder.lessons.size} ${if (folder.lessons.size == 1) "Class" else "Classes"} • ${folder.docs.size} ${if (folder.docs.size == 1) "PDF" else "PDFs"}",
-                                                fontSize = 11.5.sp,
+                                                text = "${folder.lessons.size} ${if (folder.lessons.size == 1) "Lecture" else "Lectures"} • ${folder.docs.size} ${if (folder.docs.size == 1) "PDF" else "PDFs"}" +
+                                                    if (completedInChap > 0) " • $completedInChap Done" else "",
+                                                fontSize = 12.sp,
                                                 color = glass.textSecondary
                                             )
                                         }
                                         Icon(
-                                            imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.ChevronRight,
-                                            contentDescription = "Expand chapter",
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = "Open Chapter",
                                             tint = glass.textSecondary
                                         )
-                                    }
-
-                                    AnimatedVisibility(
-                                        visible = isExpanded,
-                                        enter = expandVertically() + fadeIn(),
-                                        exit = shrinkVertically() + fadeOut()
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            folder.lessons.forEach { lesson ->
-                                                val unlocked = (hasAccess || lesson.isPreview) && !lesson.isLocked
-                                                val isPlayingNow = activeLesson?.id == lesson.id && canPlayActiveLesson
-                                                val itemBg = if (isPlayingNow) {
-                                                    glass.accentPrimary.copy(alpha = 0.16f)
-                                                } else {
-                                                    glass.elevatedSurface.copy(alpha = 0.55f)
-                                                }
-                                                val itemBorder = if (isPlayingNow) {
-                                                    glass.accentPrimary.copy(alpha = 0.72f)
-                                                } else {
-                                                    glass.glassBorder
-                                                }
-
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(16.dp))
-                                                        .background(itemBg)
-                                                        .waterDropletRipple(enabled = unlocked)
-                                                        .border(1.dp, itemBorder, RoundedCornerShape(16.dp))
-                                                        .clickable(enabled = unlocked) {
-                                                            triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                                            selectedLessonId = lesson.id
-                                                        }
-                                                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = when {
-                                                            !unlocked -> Icons.Rounded.Lock
-                                                            isPlayingNow -> Icons.Rounded.PlayCircle
-                                                            else -> Icons.Rounded.PlayArrow
-                                                        },
-                                                        contentDescription = null,
-                                                        tint = when {
-                                                            !unlocked -> glass.textSecondary
-                                                            isPlayingNow -> glass.accentPrimary
-                                                            else -> glass.textPrimary
-                                                        },
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = lesson.title,
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            color = glass.textPrimary,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        val metaText = buildString {
-                                                            append("Video")
-                                                            if (lesson.durationSeconds > 0) {
-                                                                append(" • ${YouTubeUtils.formatDuration(lesson.durationSeconds)}")
-                                                            }
-                                                            if (lesson.isPreview && !hasAccess) {
-                                                                append(" • Free Preview")
-                                                            }
-                                                        }
-                                                        Text(
-                                                            text = metaText,
-                                                            fontSize = 11.5.sp,
-                                                            color = if (isPlayingNow) glass.accentPrimary else glass.textSecondary
-                                                        )
-                                                    }
-                                                    when {
-                                                        isPlayingNow -> GlassBadge("Now Playing", glass.accentPrimary)
-                                                        lesson.isCompleted -> Icon(
-                                                            Icons.Rounded.Check,
-                                                            contentDescription = "Completed",
-                                                            tint = CourseHubPalette.AuroraLime,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                        lesson.isPreview && !hasAccess -> GlassBadge("Preview", CourseHubPalette.AuroraLime)
-                                                    }
-                                                }
-                                            }
-
-                                            // Read-only Chapter PDFs inside folder
-                                            if (hasAccess) {
-                                                folder.docs.forEach { doc ->
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .clip(RoundedCornerShape(16.dp))
-                                                            .background(glass.elevatedSurface.copy(alpha = 0.48f))
-                                                            .waterDropletRipple(enabled = true)
-                                                            .border(1.dp, glass.glassBorder, RoundedCornerShape(16.dp))
-                                                            .clickable {
-                                                                triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                                                onOpenDocument(doc.id)
-                                                            }
-                                                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Description,
-                                                            contentDescription = null,
-                                                            tint = glass.textSecondary,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                        Text(
-                                                            text = doc.title,
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = glass.textPrimary,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f)
-                                                        )
-                                                        GlassBadge(doc.fileType.uppercase(), glass.accentPrimary)
-                                                        if (!doc.localFilePath.isNullOrBlank()) {
-                                                            Icon(
-                                                                Icons.Rounded.Check,
-                                                                contentDescription = "Cached",
-                                                                tint = CourseHubPalette.AuroraLime,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }

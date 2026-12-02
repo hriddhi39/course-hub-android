@@ -87,6 +87,7 @@ class StudentRepository @Inject constructor(
                 completedLessons = prog?.completedLessons ?: 0,
                 totalLessons = prog?.totalLessons ?: 0,
                 lastLessonId = prog?.lastLessonId,
+                structureType = c.structureType,
                 updatedAtMs = now
             )
         }
@@ -137,6 +138,15 @@ class StudentRepository @Inject constructor(
     }
 
     suspend fun refreshCourseCurriculum(userId: String, courseId: String): Result<Unit> = runCatching {
+        val subjects = runCatching {
+            supabase.postgrest["course_subjects"]
+                .select {
+                    filter { eq("course_id", courseId) }
+                    order("sort_order", Order.ASCENDING)
+                }.decodeList<CourseSubjectDto>()
+        }.getOrDefault(emptyList())
+        val subjectMap = subjects.associateBy { it.id }
+
         val modules = supabase.postgrest["course_modules"]
             .select {
                 filter { eq("course_id", courseId) }
@@ -163,15 +173,24 @@ class StudentRepository @Inject constructor(
         courseDao.upsertLessons(
             lessons.map { l ->
                 val prog = progresses[l.id]
+                val mod = moduleMap[l.moduleId]
+                val subj = mod?.subjectId?.let { subjectMap[it] }
                 CachedLessonEntity(
                     id = l.id,
                     courseId = l.courseId,
+                    subjectId = subj?.id,
+                    subjectTitle = subj?.title,
+                    subjectSortOrder = subj?.sortOrder ?: 0,
                     moduleId = l.moduleId,
-                    moduleTitle = moduleMap[l.moduleId]?.title ?: "Module",
+                    moduleTitle = mod?.title ?: "General / All Classes",
+                    moduleSortOrder = mod?.sortOrder ?: 0,
                     title = l.title,
                     description = l.description,
                     youtubeUrl = l.youtubeUrl,
                     youtubeVideoId = l.youtubeVideoId,
+                    slideUrl = l.slideUrl,
+                    slideTitle = l.slideTitle,
+                    documentId = l.documentId,
                     durationSeconds = l.durationSeconds,
                     sortOrder = l.sortOrder,
                     isPreview = l.isPreview,

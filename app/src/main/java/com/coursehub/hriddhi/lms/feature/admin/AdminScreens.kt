@@ -2,6 +2,7 @@ package com.coursehub.hriddhi.lms.feature.admin
 
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +62,7 @@ data class AdminUiState(
     val isSaving: Boolean = false,
     val students: List<AdminStudentDto> = emptyList(),
     val courses: List<CourseDto> = emptyList(),
+    val subjects: List<CourseSubjectDto> = emptyList(),
     val modules: List<CourseModuleDto> = emptyList(),
     val lessons: List<LessonDto> = emptyList(),
     val enrollments: List<EnrollmentDto> = emptyList(),
@@ -114,6 +116,7 @@ class AdminViewModel @Inject constructor(
                     isLoading = false,
                     students = studentsRes.getOrDefault(it.students),
                     courses = courseBundleRes.getOrNull()?.courses ?: it.courses,
+                    subjects = courseBundleRes.getOrNull()?.subjects ?: it.subjects,
                     modules = courseBundleRes.getOrNull()?.modules ?: it.modules,
                     lessons = courseBundleRes.getOrNull()?.lessons ?: it.lessons,
                     enrollments = enrollmentsRes.getOrDefault(it.enrollments),
@@ -264,6 +267,7 @@ class AdminViewModel @Inject constructor(
         level: String,
         thumbnailUrl: String,
         description: String,
+        structureType: String = "single_subject",
         createDefaultChapter: Boolean = true,
         onSuccess: () -> Unit = {}
     ) {
@@ -281,13 +285,14 @@ class AdminViewModel @Inject constructor(
                 price = priceText.toDoubleOrNull() ?: 0.0,
                 instructorName = instructor,
                 level = level,
-                thumbnailUrl = thumbnailUrl.ifBlank { null }
+                thumbnailUrl = thumbnailUrl.ifBlank { null },
+                structureType = structureType
             ).onSuccess {
-                if (courseId == null && createDefaultChapter) {
+                if (courseId == null && createDefaultChapter && structureType == "single_subject") {
                     val bundle = adminRepository.getCoursesBundle().getOrNull()
                     val created = bundle?.courses?.firstOrNull { it.title.equals(title.trim(), ignoreCase = true) }
                     if (created != null && bundle.modules.none { it.courseId == created.id }) {
-                        adminRepository.createModule(created.id, "General / All Classes", 0)
+                        adminRepository.createModule(created.id, "General / All Classes", 0, null)
                     }
                 }
                 val msg = if (courseId == null) "Course published ✓" else "Course updated ✓"
@@ -313,15 +318,69 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    fun addModule(courseId: String, title: String, onSuccess: () -> Unit = {}) {
+    fun addSubject(courseId: String, title: String, onSuccess: () -> Unit = {}) {
+        if (courseId.isBlank() || title.isBlank()) {
+            _uiState.update { it.copy(error = "Enter a subject title (e.g. Physics, Chemistry).") }
+            return
+        }
+        val nextOrder = _uiState.value.subjects.count { it.courseId == courseId }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, error = null) }
+            adminRepository.createSubject(courseId, title, nextOrder)
+                .onSuccess {
+                    _uiState.update { it.copy(isSaving = false, feedback = "Subject created.") }
+                    authRepository.emitToast("Subject added ✓")
+                    onSuccess()
+                    refreshAll(showToast = false)
+                }
+                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
+        }
+    }
+
+    fun updateSubject(subjectId: String, title: String, onSuccess: () -> Unit = {}) {
+        if (subjectId.isBlank() || title.isBlank()) {
+            _uiState.update { it.copy(error = "Subject title cannot be empty.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, error = null) }
+            adminRepository.updateSubject(subjectId, title)
+                .onSuccess {
+                    _uiState.update { it.copy(isSaving = false, feedback = "Subject renamed.") }
+                    authRepository.emitToast("Subject updated ✓")
+                    onSuccess()
+                    refreshAll(showToast = false)
+                }
+                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
+        }
+    }
+
+    fun deleteSubject(subjectId: String) {
+        viewModelScope.launch {
+            adminRepository.deleteSubject(subjectId)
+                .onSuccess {
+                    _uiState.update { it.copy(feedback = "Subject deleted.") }
+                    authRepository.emitToast("Subject deleted")
+                    refreshAll(showToast = false)
+                }
+                .onFailure { e -> _uiState.update { it.copy(error = e.message) } }
+        }
+    }
+
+    fun addModule(
+        courseId: String,
+        title: String,
+        subjectId: String? = null,
+        onSuccess: () -> Unit = {}
+    ) {
         if (courseId.isBlank() || title.isBlank()) {
             _uiState.update { it.copy(error = "Enter a chapter/topic title.") }
             return
         }
-        val nextOrder = _uiState.value.modules.count { it.courseId == courseId }
+        val nextOrder = _uiState.value.modules.count { it.courseId == courseId && it.subjectId == subjectId }
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, error = null) }
-            adminRepository.createModule(courseId, title, nextOrder)
+            adminRepository.createModule(courseId, title, nextOrder, subjectId)
                 .onSuccess {
                     _uiState.update { it.copy(isSaving = false, feedback = "Chapter created.") }
                     authRepository.emitToast("Chapter added ✓")
@@ -368,26 +427,64 @@ class AdminViewModel @Inject constructor(
         title: String,
         youtubeUrl: String,
         isPreview: Boolean,
+        slideUrl: String? = null,
+        slideTitle: String? = null,
+        slidePdfUri: Uri? = null,
+        slidePdfName: String = "",
+        slideAllowDownload: Boolean = false,
+        chapterTitle: String = "Lecture Notes",
         onSuccess: () -> Unit = {}
     ) {
         if (courseId.isBlank() || moduleId.isBlank() || title.isBlank()) {
-            _uiState.update { it.copy(error = "Enter a lesson title.") }
+            _uiState.update { it.copy(error = "Enter a lecture title.") }
             return
         }
         val nextOrder = _uiState.value.lessons.count { it.moduleId == moduleId }
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, error = null) }
-            adminRepository.createLesson(courseId, moduleId, title, youtubeUrl, isPreview, nextOrder)
-                .onSuccess {
-                    session.value?.userId?.let { uid ->
-                        runCatching { studentRepository.refreshCourseCurriculum(uid, courseId) }
+            var attachedDocId: String? = null
+            if (slidePdfUri != null) {
+                val docTitle = slideTitle?.trim()?.ifBlank { null } ?: "$title — Slide"
+                val uploadRes = adminRepository.uploadDocumentAndReturnId(
+                    uri = slidePdfUri,
+                    fileName = slidePdfName.ifBlank { "slide.pdf" },
+                    courseId = courseId,
+                    title = docTitle,
+                    category = chapterTitle,
+                    allowDownload = slideAllowDownload
+                )
+                if (uploadRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            error = uploadRes.exceptionOrNull()?.message ?: "Slide PDF upload failed."
+                        )
                     }
-                    _uiState.update { it.copy(isSaving = false, feedback = "Video lesson added ✓") }
-                    authRepository.emitToast("Video lesson added ✓")
-                    onSuccess()
-                    refreshAll(showToast = false)
+                    return@launch
                 }
-                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
+                attachedDocId = uploadRes.getOrNull()
+            }
+            adminRepository.createLesson(
+                courseId = courseId,
+                moduleId = moduleId,
+                title = title,
+                youtubeUrl = youtubeUrl,
+                isPreview = isPreview,
+                sortOrder = nextOrder,
+                slideUrl = slideUrl,
+                slideTitle = slideTitle,
+                documentId = attachedDocId
+            ).onSuccess {
+                session.value?.userId?.let { uid ->
+                    runCatching { studentRepository.refreshCourseCurriculum(uid, courseId) }
+                }
+                _uiState.update { it.copy(isSaving = false, feedback = "Lecture saved ✓") }
+                authRepository.emitToast("Lecture saved ✓")
+                onSuccess()
+                refreshAll(showToast = false)
+            }.onFailure { e ->
+                _uiState.update { it.copy(isSaving = false, error = e.message) }
+            }
         }
     }
 
@@ -397,25 +494,62 @@ class AdminViewModel @Inject constructor(
         title: String,
         youtubeUrl: String,
         isPreview: Boolean,
+        slideUrl: String? = null,
+        slideTitle: String? = null,
+        existingDocumentId: String? = null,
+        slidePdfUri: Uri? = null,
+        slidePdfName: String = "",
+        slideAllowDownload: Boolean = false,
+        chapterTitle: String = "Lecture Notes",
         onSuccess: () -> Unit = {}
     ) {
         if (lessonId.isBlank() || title.isBlank()) {
-            _uiState.update { it.copy(error = "Lesson title cannot be empty.") }
+            _uiState.update { it.copy(error = "Lecture title cannot be empty.") }
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, error = null) }
-            adminRepository.updateLesson(lessonId, title, youtubeUrl, isPreview)
-                .onSuccess {
-                    session.value?.userId?.let { uid ->
-                        runCatching { studentRepository.refreshCourseCurriculum(uid, courseId) }
+            var attachedDocId: String? = existingDocumentId
+            if (slidePdfUri != null) {
+                val docTitle = slideTitle?.trim()?.ifBlank { null } ?: "$title — Slide"
+                val uploadRes = adminRepository.uploadDocumentAndReturnId(
+                    uri = slidePdfUri,
+                    fileName = slidePdfName.ifBlank { "slide.pdf" },
+                    courseId = courseId,
+                    title = docTitle,
+                    category = chapterTitle,
+                    allowDownload = slideAllowDownload
+                )
+                if (uploadRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            error = uploadRes.exceptionOrNull()?.message ?: "Slide PDF upload failed."
+                        )
                     }
-                    _uiState.update { it.copy(isSaving = false, feedback = "Lesson updated ✓") }
-                    authRepository.emitToast("Lesson updated ✓")
-                    onSuccess()
-                    refreshAll(showToast = false)
+                    return@launch
                 }
-                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
+                attachedDocId = uploadRes.getOrNull()
+            }
+            adminRepository.updateLesson(
+                lessonId = lessonId,
+                title = title,
+                youtubeUrl = youtubeUrl,
+                isPreview = isPreview,
+                slideUrl = slideUrl,
+                slideTitle = slideTitle,
+                documentId = attachedDocId
+            ).onSuccess {
+                session.value?.userId?.let { uid ->
+                    runCatching { studentRepository.refreshCourseCurriculum(uid, courseId) }
+                }
+                _uiState.update { it.copy(isSaving = false, feedback = "Lecture updated ✓") }
+                authRepository.emitToast("Lecture updated ✓")
+                onSuccess()
+                refreshAll(showToast = false)
+            }.onFailure { e ->
+                _uiState.update { it.copy(isSaving = false, error = e.message) }
+            }
         }
     }
 
@@ -1451,7 +1585,7 @@ fun AdminControlCenterScreen(
             isUploading = state.isUploading,
             isSaving = state.isSaving,
             onUploadThumb = { uri, onReady -> viewModel.uploadThumbnail(uri, onReady) },
-            onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, createDefaultChap ->
+            onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, structureType, createDefaultChap ->
                 viewModel.saveCourse(
                     courseId = editingCourse?.id,
                     title = title,
@@ -1461,6 +1595,7 @@ fun AdminControlCenterScreen(
                     level = level,
                     thumbnailUrl = thumbUrl,
                     description = desc,
+                    structureType = structureType,
                     createDefaultChapter = createDefaultChap
                 ) {
                     showCourseSheet = false
@@ -1506,10 +1641,11 @@ private fun CourseEditorBottomSheet(
     isUploading: Boolean,
     isSaving: Boolean,
     onUploadThumb: (Uri, (String) -> Unit) -> Unit,
-    onSave: (String, String, String, String, String, String, String, Boolean) -> Unit,
+    onSave: (String, String, String, String, String, String, String, String, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val glass = LocalGlassColors.current
+    val triggerHaptic = rememberSafeHaptic()
     var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
     var subtitle by remember(existing) { mutableStateOf(existing?.subtitle.orEmpty()) }
     var price by remember(existing) { mutableStateOf(existing?.price?.toInt()?.toString() ?: "0") }
@@ -1517,6 +1653,7 @@ private fun CourseEditorBottomSheet(
     var level by remember(existing) { mutableStateOf(existing?.level ?: "beginner") }
     var thumbUrl by remember(existing) { mutableStateOf(existing?.thumbnailUrl.orEmpty()) }
     var desc by remember(existing) { mutableStateOf(existing?.description.orEmpty()) }
+    var structureType by remember(existing) { mutableStateOf(existing?.structureType ?: "single_subject") }
     var createDefaultChapter by remember(existing) { mutableStateOf(true) }
 
     val thumbPicker = rememberLauncherForActivityResult(
@@ -1553,8 +1690,46 @@ private fun CourseEditorBottomSheet(
                     Icon(Icons.Rounded.Close, contentDescription = "Close", tint = glass.textSecondary)
                 }
             }
-            GlassTextField(title, { title = it }, "Course Title")
+            GlassTextField(title, { title = it }, "Course Title (e.g. FRB or HSC Physics)")
             GlassTextField(subtitle, { subtitle = it }, "Subtitle (optional)")
+
+            Text("Course Structure Type", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val isSingle = structureType != "multi_subject"
+                GlassBadge(
+                    text = if (isSingle) "✓ Single-Subject" else "Single-Subject",
+                    color = if (isSingle) glass.accentPrimary else glass.textSecondary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                            structureType = "single_subject"
+                        }
+                )
+                GlassBadge(
+                    text = if (!isSingle) "✓ Multi-Subject (FRB)" else "Multi-Subject (FRB)",
+                    color = if (!isSingle) glass.accentPrimary else glass.textSecondary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                            structureType = "multi_subject"
+                        }
+                )
+            }
+            Text(
+                text = if (structureType == "multi_subject") {
+                    "Course → Subjects (Physics, Chemistry, ICT) → Chapters → Lectures"
+                } else {
+                    "Course → Chapters → Lectures"
+                },
+                fontSize = 11.5.sp,
+                color = glass.textSecondary
+            )
+
             GlassTextField(price, { price = it }, "Price (BDT)")
             GlassTextField(instructor, { instructor = it }, "Instructor Name")
             GlassDropdownSelector(
@@ -1582,13 +1757,13 @@ private fun CourseEditorBottomSheet(
                 )
             }
             GlassTextField(desc, { desc = it }, "Description", singleLine = false)
-            if (existing == null) {
+            if (existing == null && structureType == "single_subject") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Auto-create 'General / All Classes' folder", color = glass.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                    Text("Auto-create 'General / All Classes' chapter", color = glass.textPrimary, style = MaterialTheme.typography.bodyMedium)
                     LiquidDropletSwitch(checked = createDefaultChapter, onCheckedChange = { createDefaultChapter = it })
                 }
             }
@@ -1596,7 +1771,7 @@ private fun CourseEditorBottomSheet(
                 text = if (existing == null) "Publish Course" else "Save Changes",
                 loading = isSaving,
                 onClick = {
-                    onSave(title, subtitle, price, instructor, level, thumbUrl, desc, createDefaultChapter)
+                    onSave(title, subtitle, price, instructor, level, thumbUrl, desc, structureType, createDefaultChapter)
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1619,6 +1794,9 @@ fun AdminCourseCurriculumScreen(
     val triggerHaptic = rememberSafeHaptic()
 
     val course = remember(state.courses, courseId) { state.courses.firstOrNull { it.id == courseId } }
+    val courseSubjects = remember(state.subjects, courseId) {
+        state.subjects.filter { it.courseId == courseId }.sortedBy { it.sortOrder }
+    }
     val courseModules = remember(state.modules, courseId) {
         state.modules.filter { it.courseId == courseId }.sortedBy { it.sortOrder }
     }
@@ -1629,353 +1807,600 @@ fun AdminCourseCurriculumScreen(
         state.documents.filter { it.courseId == courseId }
     }
 
-    var expandedModuleIds by remember(courseModules) {
-        mutableStateOf(
-            courseModules.firstOrNull()?.id?.let { setOf(it) } ?: emptySet()
-        )
+    val isMultiSubject = remember(course?.structureType, courseSubjects.size) {
+        course?.structureType == "multi_subject" || courseSubjects.isNotEmpty()
     }
 
+    // Step-by-Step Drill-Down Navigation State
+    var selectedSubjectId by remember(courseId) { mutableStateOf<String?>(null) }
+    var selectedChapterId by remember(courseId) { mutableStateOf<String?>(null) }
+
+    val activeSubject = remember(courseSubjects, selectedSubjectId) {
+        courseSubjects.firstOrNull { it.id == selectedSubjectId }
+    }
+    val activeChapter = remember(courseModules, selectedChapterId) {
+        courseModules.firstOrNull { it.id == selectedChapterId }
+    }
+
+    fun navigateUpOneLevel() {
+        when {
+            selectedChapterId != null -> selectedChapterId = null
+            selectedSubjectId != null -> selectedSubjectId = null
+            else -> onBack()
+        }
+    }
+
+    BackHandler(enabled = selectedChapterId != null || selectedSubjectId != null) {
+        navigateUpOneLevel()
+    }
+
+    // Dialog / BottomSheet States
     var showEditCourseSheet by remember { mutableStateOf(false) }
+
+    var showSubjectDialog by remember { mutableStateOf(false) }
+    var editingSubject by remember { mutableStateOf<CourseSubjectDto?>(null) }
+    var subjectTitleInput by remember { mutableStateOf("") }
+
     var showChapterDialog by remember { mutableStateOf(false) }
     var editingModule by remember { mutableStateOf<CourseModuleDto?>(null) }
     var chapterTitleInput by remember { mutableStateOf("") }
 
-    var videoSheetModule by remember { mutableStateOf<CourseModuleDto?>(null) }
+    // Unified Add/Edit Lecture (Video + Google Drive Slide or Direct PDF)
+    var lectureSheetModule by remember { mutableStateOf<CourseModuleDto?>(null) }
     var editingLesson by remember { mutableStateOf<LessonDto?>(null) }
-    var videoTitleInput by remember { mutableStateOf("") }
-    var videoUrlInput by remember { mutableStateOf("") }
-    var videoPreviewToggle by remember { mutableStateOf(false) }
+    var lectureTitleInput by remember { mutableStateOf("") }
+    var lectureYoutubeInput by remember { mutableStateOf("") }
+    var lecturePreviewToggle by remember { mutableStateOf(false) }
+    var lectureSlideMode by remember { mutableStateOf("none") } // none, drive, pdf
+    var lectureSlideUrlInput by remember { mutableStateOf("") }
+    var lectureSlideTitleInput by remember { mutableStateOf("") }
+    var lectureSlidePdfUri by remember { mutableStateOf<Uri?>(null) }
+    var lectureSlidePdfName by remember { mutableStateOf("") }
+    var lectureSlideAllowDownload by remember { mutableStateOf(true) }
 
+    // Optional Chapter-Level PDF Sheet
     var pdfSheetModule by remember { mutableStateOf<CourseModuleDto?>(null) }
     var pdfTitleInput by remember { mutableStateOf("") }
-    var pdfAllowDownload by remember { mutableStateOf(false) }
+    var pdfAllowDownload by remember { mutableStateOf(true) }
     var pdfPickedUri by remember { mutableStateOf<Uri?>(null) }
     var pdfPickedName by remember { mutableStateOf("") }
 
-    val pdfPicker = rememberLauncherForActivityResult(
+    fun queryDisplayName(uri: Uri, fallback: String): String {
+        var name = fallback
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst() && idx >= 0) {
+                name = cursor.getString(idx) ?: fallback
+            }
+        }
+        return name
+    }
+
+    val lecturePdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            lectureSlidePdfUri = uri
+            val name = queryDisplayName(uri, "lecture_slide.pdf")
+            lectureSlidePdfName = name
+            if (lectureSlideTitleInput.isBlank()) lectureSlideTitleInput = name.substringBeforeLast(".")
+        }
+    }
+
+    val chapterPdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             pdfPickedUri = uri
-            var name = "sheet.pdf"
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (cursor.moveToFirst() && idx >= 0) {
-                    name = cursor.getString(idx) ?: name
-                }
-            }
+            val name = queryDisplayName(uri, "chapter_sheet.pdf")
             pdfPickedName = name
             if (pdfTitleInput.isBlank()) pdfTitleInput = name.substringBeforeLast(".")
         }
     }
 
+    val breadcrumbText = remember(course?.title, activeSubject?.title, activeChapter?.title) {
+        buildList {
+            add(course?.title ?: "Course")
+            activeSubject?.title?.let { add(it) }
+            activeChapter?.title?.let { add(it) }
+        }.joinToString(" › ")
+    }
+
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize().imePadding()
     ) {
+        // Header + Breadcrumb
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
-                    }
-                    Column {
-                        Text(
-                            text = course?.title ?: "Course Curriculum",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = glass.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${courseModules.size} ${if (courseModules.size == 1) "Chapter" else "Chapters"} • ${courseLessons.size} ${if (courseLessons.size == 1) "Lecture" else "Lectures"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = glass.textSecondary
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (course != null) {
-                        IconButton(onClick = {
-                            triggerHaptic(HapticFeedbackType.TextHandleMove)
-                            showEditCourseSheet = true
-                        }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit Course", tint = glass.accentPrimary)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = { navigateUpOneLevel() }) {
+                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
+                        }
+                        Column {
+                            Text(
+                                text = activeChapter?.title
+                                    ?: activeSubject?.title
+                                    ?: course?.title
+                                    ?: "Course Curriculum",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = glass.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = breadcrumbText,
+                                fontSize = 11.5.sp,
+                                color = glass.accentPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                    AnimatedRefreshButton(
-                        isRefreshing = state.isLoading,
-                        onClick = { viewModel.refreshAll(showToast = true) }
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (course != null && selectedSubjectId == null && selectedChapterId == null) {
+                            IconButton(onClick = {
+                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                showEditCourseSheet = true
+                            }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Course", tint = glass.accentPrimary)
+                            }
+                        }
+                        AnimatedRefreshButton(
+                            isRefreshing = state.isLoading,
+                            onClick = { viewModel.refreshAll(showToast = true) }
+                        )
+                    }
                 }
             }
-        }
-
-        item {
-            PrismaticPillButton(
-                text = "+ Add Chapter / Topic",
-                onClick = {
-                    editingModule = null
-                    chapterTitleInput = ""
-                    showChapterDialog = true
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
         }
 
         state.error?.let { err ->
             item {
                 LiquidGlassCard(onClick = { viewModel.clearBanner() }, modifier = Modifier.fillMaxWidth()) {
-                    Text(err, color = CourseHubPalette.AuroraCoral)
+                    Text(err, color = CourseHubPalette.AuroraCoral, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
 
-        if (courseModules.isEmpty()) {
-            item {
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("No Chapters Yet", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                        Text(
-                            "Create a chapter folder (e.g. Chapter 2: Vector) or tap below to add a default 'General / All Classes' folder.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = glass.textSecondary
+        when {
+            // =========================================================================
+            // LEVEL 3: INSIDE A CHAPTER -> LINE-BY-LINE LECTURES + CHAPTER PDFs
+            // =========================================================================
+            activeChapter != null -> {
+                val chapterLessons = courseLessons
+                    .filter { it.moduleId == activeChapter.id }
+                    .sortedBy { it.sortOrder }
+                val chapterDocs = courseDocs
+                    .filter { it.category.equals(activeChapter.title, ignoreCase = true) }
+
+                item {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        PrismaticPillButton(
+                            text = "+ Add Lecture",
+                            onClick = {
+                                lectureSheetModule = activeChapter
+                                editingLesson = null
+                                lectureTitleInput = ""
+                                lectureYoutubeInput = ""
+                                lecturePreviewToggle = false
+                                lectureSlideMode = "none"
+                                lectureSlideUrlInput = ""
+                                lectureSlideTitleInput = ""
+                                lectureSlidePdfUri = null
+                                lectureSlidePdfName = ""
+                                lectureSlideAllowDownload = true
+                            },
+                            modifier = Modifier.weight(1.25f)
                         )
-                        PearlPrimaryButton(
-                            text = "Create 'General / All Classes' Folder",
-                            loading = state.isSaving,
-                            onClick = { viewModel.addModule(courseId, "General / All Classes") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        OutlinedButton(
+                            onClick = {
+                                pdfSheetModule = activeChapter
+                                pdfTitleInput = ""
+                                pdfPickedUri = null
+                                pdfPickedName = ""
+                                pdfAllowDownload = true
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1f).height(50.dp)
+                        ) {
+                            Text("+ Chapter PDF", color = glass.accentPrimary, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
                     }
                 }
-            }
-        } else {
-            items(courseModules, key = { "mod_${it.id}" }) { mod ->
-                val modLessons = courseLessons.filter { it.moduleId == mod.id }.sortedBy { it.sortOrder }
-                val modDocs = courseDocs.filter { it.category.equals(mod.title, ignoreCase = true) }
-                val isExpanded = mod.id in expandedModuleIds
 
-                LiquidGlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(14.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                    expandedModuleIds = if (isExpanded) expandedModuleIds - mod.id else expandedModuleIds + mod.id
-                                }
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
-                                contentDescription = null,
-                                tint = glass.accentPrimary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                if (chapterLessons.isEmpty()) {
+                    item {
+                        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("No Lectures in ${activeChapter.title}", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                                 Text(
-                                    text = mod.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = glass.textPrimary
-                                )
-                                Text(
-                                    text = "${modLessons.size} ${if (modLessons.size == 1) "Lecture" else "Lectures"} • ${modDocs.size} ${if (modDocs.size == 1) "PDF" else "PDFs"}",
-                                    fontSize = 11.5.sp,
+                                    "Tap '+ Add Lecture' above to add a YouTube class along with its Google Drive slide link or PDF in one step.",
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = glass.textSecondary
                                 )
                             }
-                            IconButton(
-                                onClick = {
-                                    editingModule = mod
-                                    chapterTitleInput = mod.title
-                                    showChapterDialog = true
-                                },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit chapter", tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(
-                                onClick = { viewModel.deleteModule(mod.id) },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete chapter", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
-                            }
-                            Icon(
-                                imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
-                                contentDescription = "Toggle folder",
-                                tint = glass.textSecondary
-                            )
                         }
+                    }
+                } else {
+                    item {
+                        Text(
+                            "Lectures (${chapterLessons.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = glass.textSecondary
+                        )
+                    }
+                    items(chapterLessons.size, key = { idx -> "lec_${chapterLessons[idx].id}" }) { idx ->
+                        val lesson = chapterLessons[idx]
+                        val hasDriveSlide = !lesson.slideUrl.isNullOrBlank()
+                        val hasPdfSlide = !lesson.documentId.isNullOrBlank()
 
-                        AnimatedVisibility(
-                            visible = isExpanded,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
+                        LiquidGlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(14.dp)
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                HorizontalDivider(color = glass.glassBorder)
-
-                                if (modLessons.isEmpty() && modDocs.isEmpty()) {
-                                    Text(
-                                        text = "Empty folder. Tap '+ Add Video' or '+ Add PDF' below.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = glass.textSecondary,
-                                        modifier = Modifier.padding(vertical = 4.dp)
-                                    )
-                                }
-
-                                modLessons.forEachIndexed { idx, lesson ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(glass.elevatedSurface.copy(alpha = 0.55f))
-                                            .border(1.dp, glass.glassBorder, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayCircle,
-                                            contentDescription = null,
-                                            tint = if (lesson.isLocked) CourseHubPalette.AuroraAmber else glass.textPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = lesson.title,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = glass.textPrimary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (lesson.isPreview) {
-                                                Text("Free Preview", fontSize = 10.sp, color = CourseHubPalette.AuroraLime)
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                videoSheetModule = mod
-                                                editingLesson = lesson
-                                                videoTitleInput = lesson.title
-                                                videoUrlInput = lesson.youtubeUrl.orEmpty()
-                                                videoPreviewToggle = lesson.isPreview
-                                            },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit lesson", tint = glass.accentPrimary, modifier = Modifier.size(16.dp))
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.toggleLessonLock(lesson.id, lesson.isLocked) },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(
-                                                if (lesson.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                                contentDescription = "Lock/Unlock",
-                                                tint = if (lesson.isLocked) CourseHubPalette.AuroraAmber else CourseHubPalette.AuroraLime,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        if (idx > 0) {
-                                            IconButton(
-                                                onClick = { viewModel.moveLesson(courseId, modLessons, idx, moveUp = true) },
-                                                modifier = Modifier.size(28.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move Up", tint = glass.textSecondary, modifier = Modifier.size(15.dp))
-                                            }
-                                        }
-                                        if (idx < modLessons.lastIndex) {
-                                            IconButton(
-                                                onClick = { viewModel.moveLesson(courseId, modLessons, idx, moveUp = false) },
-                                                modifier = Modifier.size(28.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move Down", tint = glass.textSecondary, modifier = Modifier.size(15.dp))
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.deleteLesson(courseId, lesson.id) },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete lesson", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-
-                                modDocs.forEach { doc ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(glass.elevatedSurface.copy(alpha = 0.45f))
-                                            .border(1.dp, glass.glassBorder, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Description, contentDescription = null, tint = glass.textSecondary, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = doc.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = glass.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        GlassBadge(doc.fileType.uppercase(), glass.accentPrimary)
-                                        IconButton(
-                                            onClick = { viewModel.deleteDocument(doc.id) },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete PDF", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(4.dp))
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(glass.accentPrimary.copy(alpha = 0.16f))
                                 ) {
-                                    PearlPrimaryButton(
-                                        text = "+ Add Video",
-                                        onClick = {
-                                            videoSheetModule = mod
-                                            editingLesson = null
-                                            videoTitleInput = ""
-                                            videoUrlInput = ""
-                                            videoPreviewToggle = false
-                                        },
-                                        modifier = Modifier.weight(1f).height(44.dp)
+                                    Text(
+                                        text = "${idx + 1}",
+                                        color = glass.accentPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
                                     )
-                                    OutlinedButton(
-                                        onClick = {
-                                            pdfSheetModule = mod
-                                            pdfTitleInput = ""
-                                            pdfPickedUri = null
-                                            pdfPickedName = ""
-                                            pdfAllowDownload = false
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier.weight(1f).height(44.dp)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = lesson.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = glass.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("+ Add PDF", color = glass.accentPrimary, fontWeight = FontWeight.Bold)
+                                        if (lesson.isPreview) {
+                                            GlassBadge("Preview", CourseHubPalette.AuroraLime)
+                                        }
+                                        if (hasDriveSlide) {
+                                            GlassBadge("Drive Slide", glass.accentPrimary)
+                                        }
+                                        if (hasPdfSlide) {
+                                            GlassBadge("PDF Slide", CourseHubPalette.AuroraMint)
+                                        }
+                                        if (lesson.isLocked) {
+                                            GlassBadge("Locked", CourseHubPalette.AuroraAmber)
+                                        }
                                     }
                                 }
+                                IconButton(
+                                    onClick = {
+                                        lectureSheetModule = activeChapter
+                                        editingLesson = lesson
+                                        lectureTitleInput = lesson.title
+                                        lectureYoutubeInput = lesson.youtubeUrl.orEmpty()
+                                        lecturePreviewToggle = lesson.isPreview
+                                        lectureSlideUrlInput = lesson.slideUrl.orEmpty()
+                                        lectureSlideTitleInput = lesson.slideTitle.orEmpty()
+                                        lectureSlidePdfUri = null
+                                        lectureSlidePdfName = ""
+                                        lectureSlideMode = when {
+                                            !lesson.slideUrl.isNullOrBlank() -> "drive"
+                                            !lesson.documentId.isNullOrBlank() -> "pdf"
+                                            else -> "none"
+                                        }
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit lecture", tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.toggleLessonLock(lesson.id, lesson.isLocked) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        if (lesson.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                        contentDescription = "Lock/Unlock",
+                                        tint = if (lesson.isLocked) CourseHubPalette.AuroraAmber else CourseHubPalette.AuroraLime,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                if (idx > 0) {
+                                    IconButton(
+                                        onClick = { viewModel.moveLesson(courseId, chapterLessons, idx, moveUp = true) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move Up", tint = glass.textSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                if (idx < chapterLessons.lastIndex) {
+                                    IconButton(
+                                        onClick = { viewModel.moveLesson(courseId, chapterLessons, idx, moveUp = false) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move Down", tint = glass.textSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { viewModel.deleteLesson(courseId, lesson.id) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete lecture", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (chapterDocs.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Chapter Materials / PDFs (${chapterDocs.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = glass.textSecondary
+                        )
+                    }
+                    items(chapterDocs, key = { "doc_${it.id}" }) { doc ->
+                        LiquidGlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = glass.accentPrimary, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = doc.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                GlassBadge(doc.fileType.uppercase(), glass.accentPrimary)
+                                IconButton(
+                                    onClick = { viewModel.deleteDocument(doc.id) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete PDF", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =========================================================================
+            // LEVEL 1 (MULTI-SUBJECT): SUBJECTS LIST (e.g. Physics, Chemistry, ICT)
+            // =========================================================================
+            isMultiSubject && activeSubject == null -> {
+                val unassignedModules = courseModules.filter { it.subjectId == null }
+
+                item {
+                    PrismaticPillButton(
+                        text = "+ Add Subject (Physics, Chemistry, ICT...)",
+                        onClick = {
+                            editingSubject = null
+                            subjectTitleInput = ""
+                            showSubjectDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (courseSubjects.isEmpty()) {
+                    item {
+                        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Multi-Subject Course Ready", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                Text(
+                                    "Add subjects like Physics, Chemistry, Higher Math, or ICT. Tap any subject to manage its chapters and lectures.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.textSecondary
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(courseSubjects, key = { "subj_${it.id}" }) { subj ->
+                        val subjChapters = courseModules.filter { it.subjectId == subj.id }
+                        val subjChapterIds = subjChapters.map { it.id }.toSet()
+                        val subjLecturesCount = courseLessons.count { it.moduleId in subjChapterIds }
+
+                        LiquidGlassCard(
+                            onClick = { selectedSubjectId = subj.id },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MenuBook,
+                                    contentDescription = null,
+                                    tint = glass.accentPrimary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = subj.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = glass.textPrimary
+                                    )
+                                    Text(
+                                        text = "${subjChapters.size} ${if (subjChapters.size == 1) "Chapter" else "Chapters"} • $subjLecturesCount ${if (subjLecturesCount == 1) "Lecture" else "Lectures"}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = glass.textSecondary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        editingSubject = subj
+                                        subjectTitleInput = subj.title
+                                        showSubjectDialog = true
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Rename subject", tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.deleteSubject(subj.id) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete subject", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
+                                }
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = "Open subject", tint = glass.textSecondary)
+                            }
+                        }
+                    }
+                }
+
+                // Show any legacy/unassigned chapters so nothing is ever hidden
+                if (unassignedModules.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Other / Unassigned Chapters (${unassignedModules.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = glass.textSecondary
+                        )
+                    }
+                    items(unassignedModules, key = { "unassigned_${it.id}" }) { mod ->
+                        val modLessonCount = courseLessons.count { it.moduleId == mod.id }
+                        LiquidGlassCard(
+                            onClick = { selectedChapterId = mod.id },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Folder, contentDescription = null, tint = CourseHubPalette.AuroraAmber, modifier = Modifier.size(24.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(mod.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                    Text("$modLessonCount Lectures", fontSize = 12.sp, color = glass.textSecondary)
+                                }
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = glass.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =========================================================================
+            // LEVEL 2 (OR LEVEL 1 FOR SINGLE-SUBJECT): CHAPTERS LIST
+            // =========================================================================
+            else -> {
+                val visibleChapters = remember(courseModules, activeSubject?.id, isMultiSubject) {
+                    if (isMultiSubject && activeSubject != null) {
+                        courseModules.filter { it.subjectId == activeSubject.id }
+                    } else {
+                        courseModules
+                    }
+                }
+
+                item {
+                    PrismaticPillButton(
+                        text = if (activeSubject != null) "+ Add Chapter to ${activeSubject.title}" else "+ Add Chapter / Topic",
+                        onClick = {
+                            editingModule = null
+                            chapterTitleInput = ""
+                            showChapterDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (visibleChapters.isEmpty()) {
+                    item {
+                        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("No Chapters Yet", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                Text(
+                                    "Add chapters like 'Chapter 1: Vector' or 'Chapter 2: Physical Optics'. Tap any chapter to add line-by-line lectures.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.textSecondary
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(visibleChapters, key = { "chap_${it.id}" }) { mod ->
+                        val modLessonCount = courseLessons.count { it.moduleId == mod.id }
+                        val modDocCount = courseDocs.count { it.category.equals(mod.title, ignoreCase = true) }
+
+                        LiquidGlassCard(
+                            onClick = { selectedChapterId = mod.id },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(15.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = glass.accentPrimary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = mod.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = glass.textPrimary
+                                    )
+                                    Text(
+                                        text = "$modLessonCount ${if (modLessonCount == 1) "Lecture" else "Lectures"} • $modDocCount ${if (modDocCount == 1) "PDF" else "PDFs"}",
+                                        fontSize = 12.sp,
+                                        color = glass.textSecondary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        editingModule = mod
+                                        chapterTitleInput = mod.title
+                                        showChapterDialog = true
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Rename chapter", tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.deleteModule(mod.id) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete chapter", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
+                                }
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = "Open chapter", tint = glass.textSecondary)
                             }
                         }
                     }
@@ -1984,6 +2409,35 @@ fun AdminCourseCurriculumScreen(
         }
     }
 
+    // Add / Rename Subject Dialog
+    if (showSubjectDialog) {
+        AlertDialog(
+            onDismissRequest = { showSubjectDialog = false },
+            title = { Text(if (editingSubject == null) "Add Subject" else "Rename Subject") },
+            text = {
+                GlassTextField(
+                    value = subjectTitleInput,
+                    onValueChange = { subjectTitleInput = it },
+                    label = "e.g. Physics, Chemistry, Higher Math, ICT"
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val target = editingSubject
+                    if (target == null) {
+                        viewModel.addSubject(courseId, subjectTitleInput) { showSubjectDialog = false }
+                    } else {
+                        viewModel.updateSubject(target.id, subjectTitleInput) { showSubjectDialog = false }
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSubjectDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Add / Rename Chapter Dialog
     if (showChapterDialog) {
         AlertDialog(
             onDismissRequest = { showChapterDialog = false },
@@ -1992,14 +2446,14 @@ fun AdminCourseCurriculumScreen(
                 GlassTextField(
                     value = chapterTitleInput,
                     onValueChange = { chapterTitleInput = it },
-                    label = "e.g. Chapter 2: Vector or Unit 1: Art & Craft"
+                    label = "e.g. Chapter 1: Vector or Physical Optics"
                 )
             },
             confirmButton = {
                 Button(onClick = {
                     val target = editingModule
                     if (target == null) {
-                        viewModel.addModule(courseId, chapterTitleInput) { showChapterDialog = false }
+                        viewModel.addModule(courseId, chapterTitleInput, activeSubject?.id) { showChapterDialog = false }
                     } else {
                         viewModel.updateModule(target.id, chapterTitleInput) { showChapterDialog = false }
                     }
@@ -2011,16 +2465,18 @@ fun AdminCourseCurriculumScreen(
         )
     }
 
-    videoSheetModule?.let { mod ->
+    // Unified Add / Edit Lecture Bottom Sheet (Video + Google Drive Slide OR Direct PDF)
+    lectureSheetModule?.let { mod ->
         ModalBottomSheet(
-            onDismissRequest = { videoSheetModule = null; editingLesson = null },
+            onDismissRequest = { lectureSheetModule = null; editingLesson = null },
             containerColor = glass.baseBg.copy(alpha = 0.96f),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp)
                     .imePadding()
@@ -2031,27 +2487,28 @@ fun AdminCourseCurriculumScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (editingLesson == null) "Add Video to ${mod.title}" else "Edit Video Lesson",
+                        text = if (editingLesson == null) "Add Lecture to ${mod.title}" else "Edit Lecture",
                         style = MaterialTheme.typography.titleLarge,
                         color = glass.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = { videoSheetModule = null; editingLesson = null }) {
+                    IconButton(onClick = { lectureSheetModule = null; editingLesson = null }) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close", tint = glass.textSecondary)
                     }
                 }
+
                 GlassTextField(
-                    value = videoTitleInput,
-                    onValueChange = { videoTitleInput = it },
-                    label = "Lesson Title",
-                    placeholder = "Lecture 03: Relative Velocity"
+                    value = lectureTitleInput,
+                    onValueChange = { lectureTitleInput = it },
+                    label = "Lecture Title",
+                    placeholder = "Lecture 01: Introduction"
                 )
                 GlassTextField(
-                    value = videoUrlInput,
-                    onValueChange = { videoUrlInput = it },
-                    label = "YouTube Unlisted URL",
+                    value = lectureYoutubeInput,
+                    onValueChange = { lectureYoutubeInput = it },
+                    label = "YouTube Video URL",
                     placeholder = "https://youtu.be/..."
                 )
                 Row(
@@ -2059,26 +2516,138 @@ fun AdminCourseCurriculumScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Free Preview Lesson", color = glass.textPrimary, style = MaterialTheme.typography.titleMedium)
-                    LiquidDropletSwitch(checked = videoPreviewToggle, onCheckedChange = { videoPreviewToggle = it })
+                    Text("Free Preview Lecture", color = glass.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                    LiquidDropletSwitch(checked = lecturePreviewToggle, onCheckedChange = { lecturePreviewToggle = it })
                 }
+
+                HorizontalDivider(color = glass.glassBorder)
+                Text("Lecture Slide / Notes (Optional)", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    listOf(
+                        "none" to "None",
+                        "drive" to "Google Drive Link",
+                        "pdf" to "Upload PDF"
+                    ).forEach { (key, label) ->
+                        val selected = lectureSlideMode == key
+                        GlassBadge(
+                            text = if (selected) "✓ $label" else label,
+                            color = if (selected) glass.accentPrimary else glass.textSecondary,
+                            modifier = Modifier.clickable {
+                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                lectureSlideMode = key
+                            }
+                        )
+                    }
+                }
+
+                if (lectureSlideMode == "drive") {
+                    GlassTextField(
+                        value = lectureSlideTitleInput,
+                        onValueChange = { lectureSlideTitleInput = it },
+                        label = "Slide Title (optional)",
+                        placeholder = "Lecture 01 Class Slide"
+                    )
+                    GlassTextField(
+                        value = lectureSlideUrlInput,
+                        onValueChange = { lectureSlideUrlInput = it },
+                        label = "Google Drive Share Link",
+                        placeholder = "https://drive.google.com/file/d/..."
+                    )
+                } else if (lectureSlideMode == "pdf") {
+                    GlassTextField(
+                        value = lectureSlideTitleInput,
+                        onValueChange = { lectureSlideTitleInput = it },
+                        label = "Slide / PDF Title",
+                        placeholder = "Lecture 01 Notes PDF"
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Allow Offline In-App Cache", color = glass.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                        LiquidDropletSwitch(checked = lectureSlideAllowDownload, onCheckedChange = { lectureSlideAllowDownload = it })
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            lecturePdfPicker.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = glass.accentPrimary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                lectureSlidePdfName.isNotBlank() -> lectureSlidePdfName
+                                !editingLesson?.documentId.isNullOrBlank() -> "Replace Attached PDF (Already Attached)"
+                                else -> "Choose PDF / DOCX (Up to 50 MB)"
+                            },
+                            color = glass.accentPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val resolvedDriveUrl = if (lectureSlideMode == "drive") lectureSlideUrlInput.trim().ifBlank { null } else null
+                    val resolvedPdfUri = if (lectureSlideMode == "pdf") lectureSlidePdfUri else null
+                    val resolvedExistingDocId = if (lectureSlideMode == "pdf") editingLesson?.documentId else null
+                    val resolvedSlideTitle = if (lectureSlideMode == "none") null else lectureSlideTitleInput.trim().ifBlank { null }
+
                     OutlinedButton(
                         enabled = !state.isSaving,
                         onClick = {
                             val targetLesson = editingLesson
                             if (targetLesson == null) {
-                                viewModel.addLesson(courseId, mod.id, videoTitleInput, videoUrlInput, videoPreviewToggle) {
-                                    videoSheetModule = null
-                                    videoTitleInput = ""
-                                    videoUrlInput = ""
+                                viewModel.addLesson(
+                                    courseId = courseId,
+                                    moduleId = mod.id,
+                                    title = lectureTitleInput,
+                                    youtubeUrl = lectureYoutubeInput,
+                                    isPreview = lecturePreviewToggle,
+                                    slideUrl = resolvedDriveUrl,
+                                    slideTitle = resolvedSlideTitle,
+                                    slidePdfUri = resolvedPdfUri,
+                                    slidePdfName = lectureSlidePdfName,
+                                    slideAllowDownload = lectureSlideAllowDownload,
+                                    chapterTitle = mod.title
+                                ) {
+                                    lectureSheetModule = null
+                                    lectureTitleInput = ""
+                                    lectureYoutubeInput = ""
+                                    lectureSlideUrlInput = ""
+                                    lectureSlideTitleInput = ""
+                                    lectureSlidePdfUri = null
+                                    lectureSlidePdfName = ""
                                 }
                             } else {
-                                viewModel.updateLesson(courseId, targetLesson.id, videoTitleInput, videoUrlInput, videoPreviewToggle) {
-                                    videoSheetModule = null
+                                viewModel.updateLesson(
+                                    courseId = courseId,
+                                    lessonId = targetLesson.id,
+                                    title = lectureTitleInput,
+                                    youtubeUrl = lectureYoutubeInput,
+                                    isPreview = lecturePreviewToggle,
+                                    slideUrl = resolvedDriveUrl,
+                                    slideTitle = resolvedSlideTitle,
+                                    existingDocumentId = resolvedExistingDocId,
+                                    slidePdfUri = resolvedPdfUri,
+                                    slidePdfName = lectureSlidePdfName,
+                                    slideAllowDownload = lectureSlideAllowDownload,
+                                    chapterTitle = mod.title
+                                ) {
+                                    lectureSheetModule = null
                                     editingLesson = null
                                 }
                             }
@@ -2086,17 +2655,33 @@ fun AdminCourseCurriculumScreen(
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.weight(1f).height(50.dp)
                     ) {
-                        Text("Save", color = glass.textPrimary, fontWeight = FontWeight.Bold)
+                        Text(if (state.isSaving) "Saving..." else "Save", color = glass.textPrimary, fontWeight = FontWeight.Bold)
                     }
                     if (editingLesson == null) {
                         PrismaticPillButton(
                             text = "Save & Add Next",
                             loading = state.isSaving,
                             onClick = {
-                                viewModel.addLesson(courseId, mod.id, videoTitleInput, videoUrlInput, videoPreviewToggle) {
-                                    videoTitleInput = ""
-                                    videoUrlInput = ""
-                                    videoPreviewToggle = false
+                                viewModel.addLesson(
+                                    courseId = courseId,
+                                    moduleId = mod.id,
+                                    title = lectureTitleInput,
+                                    youtubeUrl = lectureYoutubeInput,
+                                    isPreview = lecturePreviewToggle,
+                                    slideUrl = resolvedDriveUrl,
+                                    slideTitle = resolvedSlideTitle,
+                                    slidePdfUri = resolvedPdfUri,
+                                    slidePdfName = lectureSlidePdfName,
+                                    slideAllowDownload = lectureSlideAllowDownload,
+                                    chapterTitle = mod.title
+                                ) {
+                                    lectureTitleInput = ""
+                                    lectureYoutubeInput = ""
+                                    lecturePreviewToggle = false
+                                    lectureSlideUrlInput = ""
+                                    lectureSlideTitleInput = ""
+                                    lectureSlidePdfUri = null
+                                    lectureSlidePdfName = ""
                                 }
                             },
                             modifier = Modifier.weight(1.3f)
@@ -2107,6 +2692,7 @@ fun AdminCourseCurriculumScreen(
         }
     }
 
+    // Optional Chapter-Level PDF Upload Sheet (Uses Direct Supabase Storage - No HTTP 413)
     pdfSheetModule?.let { mod ->
         ModalBottomSheet(
             onDismissRequest = { pdfSheetModule = null },
@@ -2121,8 +2707,8 @@ fun AdminCourseCurriculumScreen(
                     .padding(bottom = 28.dp)
                     .imePadding()
             ) {
-                Text("Add PDF to ${mod.title}", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
-                GlassTextField(pdfTitleInput, { pdfTitleInput = it }, "Document Title")
+                Text("Add Chapter PDF to ${mod.title}", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                GlassTextField(pdfTitleInput, { pdfTitleInput = it }, "Document Title (e.g. Practice Sheet)")
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2133,7 +2719,7 @@ fun AdminCourseCurriculumScreen(
                 }
                 OutlinedButton(
                     onClick = {
-                        pdfPicker.launch(
+                        chapterPdfPicker.launch(
                             arrayOf(
                                 "application/pdf",
                                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -2145,7 +2731,7 @@ fun AdminCourseCurriculumScreen(
                     Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = glass.accentPrimary)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        pdfPickedName.ifBlank { "Choose PDF or DOCX from Phone" },
+                        pdfPickedName.ifBlank { "Choose PDF or DOCX (Up to 50 MB)" },
                         color = glass.accentPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2183,7 +2769,7 @@ fun AdminCourseCurriculumScreen(
             isUploading = state.isUploading,
             isSaving = state.isSaving,
             onUploadThumb = { uri, onReady -> viewModel.uploadThumbnail(uri, onReady) },
-            onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, _ ->
+            onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, structureType, _ ->
                 viewModel.saveCourse(
                     courseId = course.id,
                     title = title,
@@ -2193,6 +2779,7 @@ fun AdminCourseCurriculumScreen(
                     level = level,
                     thumbnailUrl = thumbUrl,
                     description = desc,
+                    structureType = structureType,
                     createDefaultChapter = false
                 ) {
                     showEditCourseSheet = false

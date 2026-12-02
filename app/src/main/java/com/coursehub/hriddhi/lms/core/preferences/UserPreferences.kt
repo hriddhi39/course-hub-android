@@ -24,12 +24,27 @@ enum class GlassAccentTint(val wire: String, val label: String) {
     }
 }
 
+enum class GlassUiStyle(val wire: String, val label: String, val subtitle: String) {
+    CLASSIC("classic", "Classic Liquid Glass", "Original Aurora Glassmorphism"),
+    OBSIDIAN_LIQUID_CLEAR(
+        "obsidian_clear",
+        "Obsidian Liquid Clear",
+        "WWDC Clear Refraction + Obsidian Graphite"
+    );
+
+    companion object {
+        fun fromWire(wire: String?): GlassUiStyle =
+            entries.firstOrNull { it.wire.equals(wire, ignoreCase = true) } ?: CLASSIC
+    }
+}
+
 data class AppPreferencesState(
     val darkTheme: Boolean = true,
     val reducedMotion: Boolean = false,
     val hapticsEnabled: Boolean = true,
     val privacyBlurEnabled: Boolean = false,
     val accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
+    val uiStyle: String = GlassUiStyle.CLASSIC.wire,
     val pushMessagesEnabled: Boolean = true,
     val pushAnnouncementsEnabled: Boolean = true,
     val lastKnownFcmToken: String = ""
@@ -45,6 +60,7 @@ class UserPreferences @Inject constructor(
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val PRIVACY_BLUR = booleanPreferencesKey("privacy_blur")
         val ACCENT_TINT = stringPreferencesKey("accent_tint")
+        val UI_STYLE = stringPreferencesKey("ui_style")
         val PUSH_MESSAGES = booleanPreferencesKey("push_messages")
         val PUSH_ANNOUNCEMENTS = booleanPreferencesKey("push_announcements")
         val LAST_FCM_TOKEN = stringPreferencesKey("last_fcm_token")
@@ -57,6 +73,7 @@ class UserPreferences @Inject constructor(
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             privacyBlurEnabled = prefs[Keys.PRIVACY_BLUR] ?: false,
             accentTint = prefs[Keys.ACCENT_TINT] ?: GlassAccentTint.AURORA_AQUA.wire,
+            uiStyle = prefs[Keys.UI_STYLE] ?: GlassUiStyle.CLASSIC.wire,
             pushMessagesEnabled = prefs[Keys.PUSH_MESSAGES] ?: true,
             pushAnnouncementsEnabled = prefs[Keys.PUSH_ANNOUNCEMENTS] ?: true,
             lastKnownFcmToken = prefs[Keys.LAST_FCM_TOKEN] ?: ""
@@ -81,6 +98,10 @@ class UserPreferences @Inject constructor(
 
     suspend fun setAccentTint(tintWire: String) {
         context.dataStore.edit { it[Keys.ACCENT_TINT] = GlassAccentTint.fromWire(tintWire).wire }
+    }
+
+    suspend fun setUiStyle(styleWire: String) {
+        context.dataStore.edit { it[Keys.UI_STYLE] = GlassUiStyle.fromWire(styleWire).wire }
     }
 
     suspend fun setPushMessagesEnabled(enabled: Boolean) {

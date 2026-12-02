@@ -27,12 +27,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.coursehub.hriddhi.lms.core.preferences.GlassAccentTint
+import com.coursehub.hriddhi.lms.core.preferences.GlassUiStyle
 
 object CourseHubPalette {
     val Obsidian950 = Color(0xFF050814)
     val Obsidian900 = Color(0xFF0A1024)
     val Obsidian850 = Color(0xFF111A36)
     val Obsidian800 = Color(0xFF1A264D)
+
+    // Obsidian Liquid Clear (WWDC Clear + Obsidian Dark Graphite)
+    val Graphite950 = Color(0xFF0B0D10)
+    val Graphite900 = Color(0xFF13161B)
+    val Graphite850 = Color(0xFF1B1F26)
+    val Graphite800 = Color(0xFF252A33)
+    val LiquidSilver = Color(0xFFE5ECF6)
+    val LiquidCyan = Color(0xFF38BDF8)
 
     val LightBase = Color(0xFFEAF1FC)
     val LightTextPrimary = Color(0xFF0B1120)
@@ -114,11 +123,32 @@ private val LightGlassColors = GlassColors(
     accentSecondary = Color(0xFF7C3AED)
 )
 
+private val ObsidianLiquidClearGlassColors = GlassColors(
+    isDark = true,
+    baseBg = CourseHubPalette.Graphite950,
+    cardGradientStart = Color(0x2AFFFFFF),
+    cardGradientMid = Color(0xB8181C22),
+    cardGradientEnd = Color(0xD9101317),
+    topGloss = Color(0x36FFFFFF),
+    elevatedSurface = Color(0xCC14171D),
+    glassBorder = Color(0x34E2E8F0),
+    specularHighlight = Color(0xBDFFFFFF),
+    textPrimary = Color(0xFFF8FAFC),
+    textSecondary = Color(0xFF9AA4B2),
+    aura1 = Color(0x24CBD5E1),
+    aura2 = CourseHubPalette.LiquidCyan.copy(alpha = 0.18f),
+    aura3 = Color(0x1C94A3B8),
+    aura4 = CourseHubPalette.AuroraMint.copy(alpha = 0.14f),
+    accentPrimary = CourseHubPalette.LiquidCyan,
+    accentSecondary = CourseHubPalette.LiquidSilver
+)
+
 val LocalGlassColors = compositionLocalOf { DarkGlassColors }
 val LocalReducedMotion = compositionLocalOf { false }
 val LocalHapticsEnabled = compositionLocalOf { true }
 val LocalPrivacyBlur = compositionLocalOf { false }
 val LocalAccentTint = compositionLocalOf { GlassAccentTint.AURORA_AQUA }
+val LocalGlassUiStyle = compositionLocalOf { GlassUiStyle.CLASSIC }
 
 @Composable
 fun rememberSafeHaptic(): (HapticFeedbackType) -> Unit {
@@ -145,6 +175,22 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = CourseHubPalette.DarkTextPrimary,
     surfaceVariant = CourseHubPalette.Obsidian850,
     onSurfaceVariant = CourseHubPalette.DarkTextSecondary,
+    error = CourseHubPalette.AuroraCoral,
+    onError = Color.White
+)
+
+private val ObsidianClearColorScheme = darkColorScheme(
+    primary = CourseHubPalette.LiquidCyan,
+    onPrimary = CourseHubPalette.Graphite950,
+    secondary = CourseHubPalette.LiquidSilver,
+    onSecondary = CourseHubPalette.Graphite950,
+    tertiary = CourseHubPalette.AuroraMint,
+    background = CourseHubPalette.Graphite950,
+    onBackground = Color(0xFFF8FAFC),
+    surface = CourseHubPalette.Graphite900,
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = CourseHubPalette.Graphite850,
+    onSurfaceVariant = Color(0xFF9AA4B2),
     error = CourseHubPalette.AuroraCoral,
     onError = Color.White
 )
@@ -220,7 +266,28 @@ private val CourseHubShapes = Shapes(
     extraLarge = RoundedCornerShape(32.dp)
 )
 
-private fun applyAccentTint(base: GlassColors, tint: GlassAccentTint): GlassColors {
+private fun applyAccentTint(
+    base: GlassColors,
+    tint: GlassAccentTint,
+    style: GlassUiStyle
+): GlassColors {
+    if (style == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR) {
+        return when (tint) {
+            GlassAccentTint.AURORA_AQUA -> base
+            GlassAccentTint.ROYAL_VIOLET -> base.copy(
+                aura2 = CourseHubPalette.AuroraViolet.copy(alpha = 0.20f),
+                aura4 = Color(0x1ECBD5E1),
+                accentPrimary = CourseHubPalette.AuroraViolet,
+                accentSecondary = CourseHubPalette.LiquidSilver
+            )
+            GlassAccentTint.EMERALD_MINT -> base.copy(
+                aura2 = CourseHubPalette.AuroraMint.copy(alpha = 0.20f),
+                aura4 = CourseHubPalette.LiquidCyan.copy(alpha = 0.14f),
+                accentPrimary = CourseHubPalette.AuroraMint,
+                accentSecondary = CourseHubPalette.LiquidSilver
+            )
+        }
+    }
     val isDark = base.isDark
     return when (tint) {
         GlassAccentTint.AURORA_AQUA -> base
@@ -250,6 +317,7 @@ fun CourseHubTheme(
     hapticsEnabled: Boolean = true,
     privacyBlurEnabled: Boolean = false,
     accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
+    uiStyle: String = GlassUiStyle.CLASSIC.wire,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -264,13 +332,24 @@ fun CourseHubTheme(
     }
     val effectiveReducedMotion = userReducedMotion || systemReducedMotion
     val resolvedTint = remember(accentTint) { GlassAccentTint.fromWire(accentTint) }
+    val resolvedStyle = remember(uiStyle) { GlassUiStyle.fromWire(uiStyle) }
 
-    val targetGlass = remember(darkTheme, resolvedTint) {
-        applyAccentTint(if (darkTheme) DarkGlassColors else LightGlassColors, resolvedTint)
+    val basePalette = when (resolvedStyle) {
+        GlassUiStyle.OBSIDIAN_LIQUID_CLEAR -> ObsidianLiquidClearGlassColors
+        GlassUiStyle.CLASSIC -> if (darkTheme) DarkGlassColors else LightGlassColors
     }
-    val colorSpec = if (effectiveReducedMotion) snap<Color>() else tween<Color>(320)
+    val targetGlass = remember(basePalette, resolvedTint, resolvedStyle) {
+        applyAccentTint(basePalette, resolvedTint, resolvedStyle)
+    }
+    val colorSpec = if (effectiveReducedMotion) snap<Color>() else tween<Color>(340)
 
     val animBaseBg by animateColorAsState(targetGlass.baseBg, colorSpec, label = "baseBg")
+    val animCardStart by animateColorAsState(targetGlass.cardGradientStart, colorSpec, label = "cardS")
+    val animCardMid by animateColorAsState(targetGlass.cardGradientMid, colorSpec, label = "cardM")
+    val animCardEnd by animateColorAsState(targetGlass.cardGradientEnd, colorSpec, label = "cardE")
+    val animElevated by animateColorAsState(targetGlass.elevatedSurface, colorSpec, label = "elev")
+    val animBorder by animateColorAsState(targetGlass.glassBorder, colorSpec, label = "border")
+    val animSpec by animateColorAsState(targetGlass.specularHighlight, colorSpec, label = "spec")
     val animTextPrimary by animateColorAsState(targetGlass.textPrimary, colorSpec, label = "textP")
     val animTextSecondary by animateColorAsState(targetGlass.textSecondary, colorSpec, label = "textS")
     val animAura1 by animateColorAsState(targetGlass.aura1, colorSpec, label = "aura1")
@@ -282,6 +361,12 @@ fun CourseHubTheme(
 
     val glassColors = targetGlass.copy(
         baseBg = animBaseBg,
+        cardGradientStart = animCardStart,
+        cardGradientMid = animCardMid,
+        cardGradientEnd = animCardEnd,
+        elevatedSurface = animElevated,
+        glassBorder = animBorder,
+        specularHighlight = animSpec,
         textPrimary = animTextPrimary,
         textSecondary = animTextSecondary,
         aura1 = animAura1,
@@ -292,10 +377,13 @@ fun CourseHubTheme(
         accentSecondary = animAccentSecondary
     )
 
-    val dynamicColorScheme = if (darkTheme) {
-        DarkColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
-    } else {
-        LightColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
+    val dynamicColorScheme = when {
+        resolvedStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR ->
+            ObsidianClearColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
+        darkTheme ->
+            DarkColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
+        else ->
+            LightColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
     }
 
     CompositionLocalProvider(
@@ -303,7 +391,8 @@ fun CourseHubTheme(
         LocalReducedMotion provides effectiveReducedMotion,
         LocalHapticsEnabled provides hapticsEnabled,
         LocalPrivacyBlur provides privacyBlurEnabled,
-        LocalAccentTint provides resolvedTint
+        LocalAccentTint provides resolvedTint,
+        LocalGlassUiStyle provides resolvedStyle
     ) {
         MaterialTheme(
             colorScheme = dynamicColorScheme,

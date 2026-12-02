@@ -197,7 +197,8 @@ fun CourseHubAppRoot(
         userReducedMotion = prefs.reducedMotion,
         hapticsEnabled = prefs.hapticsEnabled,
         privacyBlurEnabled = prefs.privacyBlurEnabled,
-        accentTint = prefs.accentTint
+        accentTint = prefs.accentTint,
+        uiStyle = prefs.uiStyle
     ) {
         when {
             initializing && session == null -> {

@@ -62,14 +62,25 @@ data class CourseDto(
     @SerialName("publication_status") val publicationStatus: String = "published",
     @SerialName("enrollment_available") val enrollmentAvailable: Boolean = true,
     @SerialName("is_featured") val isFeatured: Boolean = false,
+    @SerialName("structure_type") val structureType: String = "single_subject",
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class CourseSubjectDto(
+    val id: String,
+    @SerialName("course_id") val courseId: String,
+    val title: String,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("created_at") val createdAt: String = ""
 )
 
 @Serializable
 data class CourseModuleDto(
     val id: String,
     @SerialName("course_id") val courseId: String,
+    @SerialName("subject_id") val subjectId: String? = null,
     val title: String,
     val description: String? = null,
     @SerialName("sort_order") val sortOrder: Int = 0,
@@ -86,6 +97,9 @@ data class LessonDto(
     val description: String? = null,
     @SerialName("youtube_url") val youtubeUrl: String? = null,
     @SerialName("youtube_video_id") val youtubeVideoId: String? = null,
+    @SerialName("slide_url") val slideUrl: String? = null,
+    @SerialName("slide_title") val slideTitle: String? = null,
+    @SerialName("document_id") val documentId: String? = null,
     @SerialName("duration_seconds") val durationSeconds: Int = 0,
     @SerialName("sort_order") val sortOrder: Int = 0,
     @SerialName("is_preview") val isPreview: Boolean = false,
@@ -307,7 +321,7 @@ data class SecurityEventDto(
 @Serializable data class SecurityEventRequest(val eventType: String, val details: Map<String, String> = emptyMap())
 @Serializable data class DeviceTokenRequest(val token: String, val platform: String = "android", val deviceLabel: String? = null, val appVersion: String? = null)
 @Serializable data class AdminStudentsResponse(val students: List<AdminStudentDto> = emptyList())
-@Serializable data class AdminCoursesResponse(val courses: List<CourseDto> = emptyList(), val modules: List<CourseModuleDto> = emptyList(), val lessons: List<LessonDto> = emptyList(), val categories: List<CourseCategoryDto> = emptyList())
+@Serializable data class AdminCoursesResponse(val courses: List<CourseDto> = emptyList(), val subjects: List<CourseSubjectDto> = emptyList(), val modules: List<CourseModuleDto> = emptyList(), val lessons: List<LessonDto> = emptyList(), val categories: List<CourseCategoryDto> = emptyList())
 @Serializable data class AdminEnrollmentsResponse(val enrollments: List<EnrollmentDto> = emptyList())
 @Serializable data class AdminDocumentsResponse(val documents: List<DocumentDto> = emptyList())
 @Serializable data class AdminAuditLogsResponse(val logs: List<AdminAuditLogDto> = emptyList(), val securityEvents: List<SecurityEventDto> = emptyList())

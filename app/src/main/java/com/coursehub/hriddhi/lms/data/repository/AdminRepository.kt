@@ -8,12 +8,16 @@ import com.coursehub.hriddhi.lms.data.model.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -76,7 +80,38 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun getCoursesBundle(): Result<AdminCoursesResponse> = runCatching {
-        api.getAdminCourses()
+        val apiBundle = runCatching { api.getAdminCourses() }.getOrNull()
+        val courses = runCatching {
+            supabase.postgrest["courses"]
+                .select { order("created_at", Order.DESCENDING) }
+                .decodeList<CourseDto>()
+        }.getOrNull() ?: apiBundle?.courses.orEmpty()
+
+        val subjects = runCatching {
+            supabase.postgrest["course_subjects"]
+                .select { order("sort_order", Order.ASCENDING) }
+                .decodeList<CourseSubjectDto>()
+        }.getOrDefault(emptyList())
+
+        val modules = runCatching {
+            supabase.postgrest["course_modules"]
+                .select { order("sort_order", Order.ASCENDING) }
+                .decodeList<CourseModuleDto>()
+        }.getOrNull() ?: apiBundle?.modules.orEmpty()
+
+        val lessons = runCatching {
+            supabase.postgrest["lessons"]
+                .select { order("sort_order", Order.ASCENDING) }
+                .decodeList<LessonDto>()
+        }.getOrNull() ?: apiBundle?.lessons.orEmpty()
+
+        AdminCoursesResponse(
+            courses = courses,
+            subjects = subjects,
+            modules = modules,
+            lessons = lessons,
+            categories = apiBundle?.categories.orEmpty()
+        )
     }
 
     suspend fun uploadThumbnailImage(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
@@ -102,7 +137,8 @@ class AdminRepository @Inject constructor(
         price: Double,
         instructorName: String,
         level: String,
-        thumbnailUrl: String? = null
+        thumbnailUrl: String? = null,
+        structureType: String = "single_subject"
     ): Result<Unit> = runCatching {
         api.performCourseAction(
             AdminCourseActionRequest(
@@ -118,18 +154,105 @@ class AdminRepository @Inject constructor(
                 publication_status = "published"
             )
         )
+        val resolvedType = if (structureType == "multi_subject") "multi_subject" else "single_subject"
+        runCatching {
+            if (id != null) {
+                supabase.postgrest["courses"].update({
+                    set("structure_type", resolvedType)
+                }) {
+                    filter { eq("id", id) }
+                }
+            } else {
+                val latest = supabase.postgrest["courses"]
+                    .select {
+                        filter { eq("title", title.trim()) }
+                        order("created_at", Order.DESCENDING)
+                    }
+                    .decodeList<CourseDto>()
+                    .firstOrNull()
+                if (latest != null) {
+                    supabase.postgrest["courses"].update({
+                        set("structure_type", resolvedType)
+                    }) {
+                        filter { eq("id", latest.id) }
+                    }
+                }
+            }
+        }
         Unit
     }
 
-    suspend fun createModule(courseId: String, title: String, sortOrder: Int): Result<Unit> = runCatching {
-        api.performCourseAction(
-            AdminCourseActionRequest(
-                entity = "module",
-                course_id = courseId,
-                title = title.trim(),
-                sort_order = sortOrder
-            )
+    suspend fun createSubject(courseId: String, title: String, sortOrder: Int): Result<Unit> = runCatching {
+        supabase.postgrest["course_subjects"].insert(
+            buildJsonObject {
+                put("course_id", courseId)
+                put("title", title.trim())
+                put("sort_order", sortOrder)
+            }
         )
+        Unit
+    }
+
+    suspend fun updateSubject(subjectId: String, title: String): Result<Unit> = runCatching {
+        supabase.postgrest["course_subjects"].update({
+            set("title", title.trim())
+        }) {
+            filter { eq("id", subjectId) }
+        }
+        Unit
+    }
+
+    suspend fun deleteSubject(subjectId: String): Result<Unit> = runCatching {
+        supabase.postgrest["course_subjects"].delete {
+            filter { eq("id", subjectId) }
+        }
+        Unit
+    }
+
+    suspend fun createModule(
+        courseId: String,
+        title: String,
+        sortOrder: Int,
+        subjectId: String? = null
+    ): Result<Unit> = runCatching {
+        val directInsert = runCatching {
+            supabase.postgrest["course_modules"].insert(
+                buildJsonObject {
+                    put("course_id", courseId)
+                    put("title", title.trim())
+                    put("sort_order", sortOrder)
+                    if (!subjectId.isNullOrBlank()) put("subject_id", subjectId)
+                }
+            )
+        }
+        if (directInsert.isFailure) {
+            api.performCourseAction(
+                AdminCourseActionRequest(
+                    entity = "module",
+                    course_id = courseId,
+                    title = title.trim(),
+                    sort_order = sortOrder
+                )
+            )
+            if (!subjectId.isNullOrBlank()) {
+                val created = supabase.postgrest["course_modules"]
+                    .select {
+                        filter {
+                            eq("course_id", courseId)
+                            eq("title", title.trim())
+                        }
+                    }
+                    .decodeList<CourseModuleDto>()
+                    .lastOrNull()
+                if (created != null) {
+                    supabase.postgrest["course_modules"].update({
+                        set("subject_id", subjectId)
+                    }) {
+                        filter { eq("id", created.id) }
+                    }
+                }
+            }
+        }
         Unit
     }
 
@@ -155,20 +278,69 @@ class AdminRepository @Inject constructor(
         title: String,
         youtubeUrl: String,
         isPreview: Boolean,
-        sortOrder: Int = 0
+        sortOrder: Int = 0,
+        slideUrl: String? = null,
+        slideTitle: String? = null,
+        documentId: String? = null
     ): Result<Unit> = runCatching {
-        api.performCourseAction(
-            AdminCourseActionRequest(
-                entity = "lesson",
-                course_id = courseId,
-                module_id = moduleId,
-                title = title.trim(),
-                youtube_url = youtubeUrl.trim(),
-                sort_order = sortOrder,
-                is_preview = isPreview,
-                is_published = true
+        val cleanUrl = youtubeUrl.trim()
+        val ytId = YouTubeUtils.extractVideoId(cleanUrl)
+        val cleanSlideUrl = slideUrl?.trim()?.ifBlank { null }
+        val cleanSlideTitle = slideTitle?.trim()?.ifBlank { null }
+        val cleanDocId = documentId?.trim()?.ifBlank { null }
+
+        val directInsert = runCatching {
+            supabase.postgrest["lessons"].insert(
+                buildJsonObject {
+                    put("course_id", courseId)
+                    put("module_id", moduleId)
+                    put("title", title.trim())
+                    if (cleanUrl.isNotBlank()) put("youtube_url", cleanUrl)
+                    if (ytId != null) put("youtube_video_id", ytId)
+                    if (cleanSlideUrl != null) put("slide_url", cleanSlideUrl)
+                    if (cleanSlideTitle != null) put("slide_title", cleanSlideTitle)
+                    if (cleanDocId != null) put("document_id", cleanDocId)
+                    put("sort_order", sortOrder)
+                    put("is_preview", isPreview)
+                    put("is_published", true)
+                }
             )
-        )
+        }
+        if (directInsert.isFailure) {
+            api.performCourseAction(
+                AdminCourseActionRequest(
+                    entity = "lesson",
+                    course_id = courseId,
+                    module_id = moduleId,
+                    title = title.trim(),
+                    youtube_url = cleanUrl,
+                    sort_order = sortOrder,
+                    is_preview = isPreview,
+                    is_published = true
+                )
+            )
+            if (cleanSlideUrl != null || cleanSlideTitle != null || cleanDocId != null) {
+                val created = supabase.postgrest["lessons"]
+                    .select {
+                        filter {
+                            eq("course_id", courseId)
+                            eq("module_id", moduleId)
+                            eq("title", title.trim())
+                        }
+                    }
+                    .decodeList<LessonDto>()
+                    .lastOrNull()
+                if (created != null) {
+                    supabase.postgrest["lessons"].update({
+                        set("slide_url", cleanSlideUrl)
+                        set("slide_title", cleanSlideTitle)
+                        set("document_id", cleanDocId)
+                    }) {
+                        filter { eq("id", created.id) }
+                    }
+                }
+            }
+        }
         Unit
     }
 
@@ -176,7 +348,10 @@ class AdminRepository @Inject constructor(
         lessonId: String,
         title: String,
         youtubeUrl: String,
-        isPreview: Boolean
+        isPreview: Boolean,
+        slideUrl: String? = null,
+        slideTitle: String? = null,
+        documentId: String? = null
     ): Result<Unit> = runCatching {
         val cleanUrl = youtubeUrl.trim()
         val ytId = YouTubeUtils.extractVideoId(cleanUrl)
@@ -185,10 +360,57 @@ class AdminRepository @Inject constructor(
             set("youtube_url", cleanUrl.ifBlank { null })
             set("youtube_video_id", ytId)
             set("is_preview", isPreview)
+            set("slide_url", slideUrl?.trim()?.ifBlank { null })
+            set("slide_title", slideTitle?.trim()?.ifBlank { null })
+            set("document_id", documentId?.trim()?.ifBlank { null })
         }) {
             filter { eq("id", lessonId) }
         }
         Unit
+    }
+
+    suspend fun uploadDocumentAndReturnId(
+        uri: Uri,
+        fileName: String,
+        courseId: String,
+        title: String,
+        category: String,
+        allowDownload: Boolean
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Unable to read selected document.")
+            require(bytes.size <= 50 * 1024 * 1024) {
+                "File exceeds 50 MB limit. Use a Google Drive link for larger slides."
+            }
+            val ext = fileName.substringAfterLast(".", "pdf")
+                .lowercase()
+                .filter { it.isLetterOrDigit() }
+                .ifBlank { "pdf" }
+            val safeBase = fileName.substringBeforeLast(".")
+                .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+                .take(48)
+                .ifBlank { "slide" }
+            val storagePath = "courses/$courseId/${System.currentTimeMillis()}_${safeBase}.$ext"
+            val docId = UUID.randomUUID().toString()
+
+            val bucket = supabase.storage.from("course-documents")
+            bucket.upload(storagePath, bytes) { upsert = true }
+            supabase.postgrest["documents"].insert(
+                buildJsonObject {
+                    put("id", docId)
+                    put("course_id", courseId)
+                    put("title", title.trim())
+                    put("category", category.trim().ifBlank { "Lecture Notes" })
+                    put("file_type", ext)
+                    put("storage_path", storagePath)
+                    put("file_size_bytes", bytes.size.toLong())
+                    put("allow_download", allowDownload)
+                }
+            )
+            docId
+        }
     }
 
     suspend fun deleteLesson(lessonId: String): Result<Unit> = runCatching {
@@ -259,24 +481,67 @@ class AdminRepository @Inject constructor(
             val mime = resolver.getType(uri) ?: "application/pdf"
             val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: error("Unable to read selected document.")
-            val filePart = MultipartBody.Part.createFormData(
-                "file",
-                fileName,
-                bytes.toRequestBody(mime.toMediaTypeOrNull())
-            )
-            api.uploadAdminDocument(
-                file = filePart,
-                courseId = courseId.toRequestBody("text/plain".toMediaTypeOrNull()),
-                title = title.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
-                category = category.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
-                allowDownload = allowDownload.toString().toRequestBody("text/plain".toMediaTypeOrNull())
-            )
+            require(bytes.size <= 50 * 1024 * 1024) {
+                "File exceeds 50 MB limit. Use a Google Drive link for larger slides."
+            }
+
+            val ext = fileName.substringAfterLast(".", "pdf")
+                .lowercase()
+                .filter { it.isLetterOrDigit() }
+                .ifBlank { "pdf" }
+            val safeBase = fileName.substringBeforeLast(".")
+                .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+                .take(48)
+                .ifBlank { "document" }
+            val storagePath = "courses/$courseId/${System.currentTimeMillis()}_${safeBase}.$ext"
+
+            // Upload directly to Supabase Storage (bypasses Vercel 4.5MB HTTP 413 payload limit)
+            val directResult = runCatching {
+                val bucket = supabase.storage.from("course-documents")
+                bucket.upload(storagePath, bytes) { upsert = true }
+                supabase.postgrest["documents"].insert(
+                    buildJsonObject {
+                        put("course_id", courseId)
+                        put("title", title.trim())
+                        put("category", category.trim().ifBlank { "Lecture Notes" })
+                        put("file_type", ext)
+                        put("storage_path", storagePath)
+                        put("file_size_bytes", bytes.size.toLong())
+                        put("allow_download", allowDownload)
+                    }
+                )
+            }
+
+            if (directResult.isFailure) {
+                if (bytes.size <= 4 * 1024 * 1024) {
+                    val filePart = MultipartBody.Part.createFormData(
+                        "file",
+                        fileName,
+                        bytes.toRequestBody(mime.toMediaTypeOrNull())
+                    )
+                    api.uploadAdminDocument(
+                        file = filePart,
+                        courseId = courseId.toRequestBody("text/plain".toMediaTypeOrNull()),
+                        title = title.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                        category = category.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
+                        allowDownload = allowDownload.toString().toRequestBody("text/plain".toMediaTypeOrNull())
+                    )
+                } else {
+                    throw directResult.exceptionOrNull()
+                        ?: IllegalStateException("Direct Supabase Storage upload failed.")
+                }
+            }
             Unit
         }
     }
 
     suspend fun deleteDocument(docId: String): Result<Unit> = runCatching {
-        api.deleteAdminDocument(DeleteDocumentRequest(docId))
+        val apiResult = runCatching { api.deleteAdminDocument(DeleteDocumentRequest(docId)) }
+        if (apiResult.isFailure) {
+            supabase.postgrest["documents"].delete {
+                filter { eq("id", docId) }
+            }
+        }
         Unit
     }
 

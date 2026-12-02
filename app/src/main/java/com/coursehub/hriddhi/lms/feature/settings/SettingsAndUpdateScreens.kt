@@ -25,6 +25,7 @@ import com.coursehub.hriddhi.lms.core.config.AppConfig
 import com.coursehub.hriddhi.lms.core.designsystem.*
 import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
 import com.coursehub.hriddhi.lms.core.preferences.GlassAccentTint
+import com.coursehub.hriddhi.lms.core.preferences.GlassUiStyle
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
 import com.coursehub.hriddhi.lms.core.updater.*
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
@@ -90,6 +91,7 @@ class SettingsViewModel @Inject constructor(
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { preferences.setReducedMotion(enabled) }
     fun setPrivacyBlur(enabled: Boolean) = viewModelScope.launch { preferences.setPrivacyBlurEnabled(enabled) }
     fun setAccentTint(wire: String) = viewModelScope.launch { preferences.setAccentTint(wire) }
+    fun setUiStyle(wire: String) = viewModelScope.launch { preferences.setUiStyle(wire) }
     fun setPushMessages(enabled: Boolean) = viewModelScope.launch { preferences.setPushMessagesEnabled(enabled) }
     fun setPushAnnouncements(enabled: Boolean) = viewModelScope.launch { preferences.setPushAnnouncementsEnabled(enabled) }
 
@@ -227,6 +229,32 @@ fun SettingsScreen(
                     SettingSwitchRow("Privacy Blur (Mask Statistics)", prefs.privacyBlurEnabled, viewModel::setPrivacyBlur)
 
                     Spacer(Modifier.height(2.dp))
+                    Text("Liquid Glass UI Theme Style", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        GlassUiStyle.entries.forEach { styleOption ->
+                            val isSelected = prefs.uiStyle.equals(styleOption.wire, ignoreCase = true)
+                            GlassBadge(
+                                text = if (isSelected) "✓ ${styleOption.label}" else styleOption.label,
+                                color = if (isSelected) glass.accentPrimary else glass.textSecondary,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setUiStyle(styleOption.wire)
+                                    }
+                            )
+                        }
+                    }
+                    Text(
+                        text = GlassUiStyle.fromWire(prefs.uiStyle).subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glass.textSecondary
+                    )
+
+                    Spacer(Modifier.height(4.dp))
                     Text("Liquid Glass Accent Tint", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(GlassAccentTint.entries) { tintOption ->

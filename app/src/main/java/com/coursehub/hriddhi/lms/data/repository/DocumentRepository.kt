@@ -10,6 +10,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.storage.storage
+import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -69,7 +71,22 @@ class DocumentRepository @Inject constructor(
                     if (file.exists() && file.length() > 0L) return@runCatching file
                 }
 
-                val access = api.getDocumentSignedAccess(docId)
+                val access = runCatching {
+                    api.getDocumentSignedAccess(docId)
+                }.getOrElse {
+                    val remoteDoc = supabase.postgrest["documents"]
+                        .select { filter { eq("id", docId) } }
+                        .decodeSingleOrNull<DocumentDto>()
+                        ?: error("Document record not found.")
+                    val signedUrl = supabase.storage
+                        .from("course-documents")
+                        .createSignedUrl(remoteDoc.storagePath, 1.hours)
+                    com.coursehub.hriddhi.lms.data.model.DocumentAccessResponse(
+                        signedUrl = signedUrl,
+                        allowDownload = remoteDoc.allowDownload,
+                        fileType = remoteDoc.fileType
+                    )
+                }
                 val persist = saveForOffline && access.allowDownload
                 val targetDir = if (persist) {
                     File(context.filesDir, "documents").apply { mkdirs() }
