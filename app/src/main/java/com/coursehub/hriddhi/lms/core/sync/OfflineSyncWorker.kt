@@ -3,6 +3,8 @@ package com.coursehub.hriddhi.lms.core.sync
 import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.*
+import com.coursehub.hriddhi.lms.core.database.CachedMessageEntity
+import com.coursehub.hriddhi.lms.core.database.ChatDao
 import com.coursehub.hriddhi.lms.core.database.PendingActionDao
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
 import com.coursehub.hriddhi.lms.data.model.ProgressRequest
@@ -18,6 +20,7 @@ class OfflineSyncWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val pendingActionDao: PendingActionDao,
+    private val chatDao: ChatDao,
     private val api: CourseHubApi,
     private val json: Json
 ) : CoroutineWorker(appContext, workerParams) {
@@ -44,7 +47,22 @@ class OfflineSyncWorker @AssistedInject constructor(
                     }
                     ACTION_SEND_MESSAGE -> {
                         val req = json.decodeFromString<SendMessageRequest>(action.payloadJson)
-                        api.sendChatMessage(req)
+                        val res = api.sendChatMessage(req)
+                        chatDao.deleteMessageById(action.id)
+                        val m = res.message
+                        chatDao.upsertMessage(
+                            CachedMessageEntity(
+                                id = m.id,
+                                conversationId = m.conversationId,
+                                senderId = m.senderId,
+                                senderRole = m.senderRole,
+                                body = m.body,
+                                attachmentPath = m.attachmentPath,
+                                signedAttachmentUrl = m.signedAttachmentUrl,
+                                deliveryState = "SENT",
+                                createdAt = m.createdAt
+                            )
+                        )
                     }
                 }
             }.isSuccess

@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -250,9 +251,8 @@ fun rememberPerformanceQualityManager(
             density = density
         )
     }
-    remember(userPreset) {
+    LaunchedEffect(manager, userPreset) {
         manager.updateUserPreset(userPreset)
-        true
     }
     return manager
 }

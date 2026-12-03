@@ -3,7 +3,6 @@ package com.coursehub.hriddhi.lms.core.designsystem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -26,9 +25,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -48,25 +44,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -83,10 +74,7 @@ import com.coursehub.hriddhi.lms.core.designsystem.water.LiquidMotionTokens
 import com.coursehub.hriddhi.lms.core.designsystem.water.LocalWaterRippleEngine
 import com.coursehub.hriddhi.lms.core.designsystem.water.waterSurfaceViewport
 import com.coursehub.hriddhi.lms.core.preferences.GlassUiStyle
-import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.sin
 
@@ -105,11 +93,13 @@ private fun AmbientLiquidAuraLayer() {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
     val reducedMotion = LocalReducedMotion.current
+    val isInForeground = LocalAppInForeground.current
+    val animate = !reducedMotion && isInForeground
 
     val driftState: State<Float>
     val pulseState: State<Float>
 
-    if (reducedMotion) {
+    if (!animate) {
         driftState = remember { mutableFloatStateOf(0.35f) }
         pulseState = remember { mutableFloatStateOf(1f) }
     } else {
@@ -142,6 +132,7 @@ private fun AmbientLiquidAuraLayer() {
                 val p = pulseState.value
                 val w = size.width
                 val h = size.height
+                if (w <= 1f || h <= 1f) return@drawBehind
 
                 if (uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR) {
                     // Subtle Obsidian architectural grid lines (WWDC Liquid Clear + Obsidian Dark Glass)
@@ -514,22 +505,6 @@ fun LiquidGlassCard(
 }
 
 @Composable
-fun LiquidGlassPanel(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 26.dp,
-    contentPadding: PaddingValues = PaddingValues(18.dp),
-    content: @Composable BoxScope.() -> Unit
-) {
-    LiquidGlassCard(
-        modifier = modifier,
-        cornerRadius = cornerRadius,
-        contentPadding = contentPadding,
-        onClick = null,
-        content = content
-    )
-}
-
-@Composable
 fun LiquidDropletSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -593,6 +568,7 @@ fun LiquidDropletSwitch(
         ) {
             val w = size.width
             val h = size.height
+            if (w <= 1f || h <= 1f) return@Canvas
             val cornerR = h / 2f
             val alphaMult = if (enabled) 1f else 0.45f
 
@@ -628,6 +604,7 @@ fun LiquidDropletSwitch(
 
             val thumbLeft = centerX - rx
             val thumbTop = centerY - ry
+            val safeThumbRadius = (rx * 1.4f).coerceAtLeast(1f)
             val thumbBrush = Brush.radialGradient(
                 colors = if (checked) {
                     listOf(Color.White, Color(0xFFE0F7FF), glass.accentPrimary.copy(alpha = 0.85f))
@@ -635,7 +612,7 @@ fun LiquidDropletSwitch(
                     listOf(Color.White, Color(0xFFDDE7F7), Color(0xFF94A3B8))
                 },
                 center = Offset(centerX - rx * 0.28f, centerY - ry * 0.30f),
-                radius = rx * 1.4f
+                radius = safeThumbRadius
             )
             drawRoundRect(
                 brush = thumbBrush,
@@ -660,7 +637,6 @@ fun AnimatedRefreshButton(
     onClick: () -> Unit,
     tint: Color = LocalGlassColors.current.accentPrimary
 ) {
-    val triggerHaptic = rememberSafeHaptic()
     val rotation = remember { Animatable(0f) }
     var tapCount by remember { mutableIntStateOf(0) }
 
@@ -767,6 +743,7 @@ fun LiquidGlassIconButton(
             }
             .clip(CircleShape)
             .drawBehind {
+                if (this.size.minDimension <= 1f) return@drawBehind
                 drawCircle(
                     brush = Brush.verticalGradient(
                         listOf(
@@ -1824,6 +1801,7 @@ fun GlassFloatingNavBar(
                 .padding(horizontal = 6.dp, vertical = 7.dp)
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
+                if (size.width <= 1f || size.height <= 1f) return@Canvas
                 val slotW = size.width / count.toFloat()
                 val frac = effectivePos - floor(effectivePos)
                 val liquidStretch = if (reducedMotion) 0f else sin(frac * PI.toFloat()).coerceAtLeast(0f)

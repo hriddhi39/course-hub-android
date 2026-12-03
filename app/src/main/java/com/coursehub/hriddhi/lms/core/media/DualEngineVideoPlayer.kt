@@ -317,8 +317,8 @@ private fun YouTubeWebViewGlassPlayer(
         }
     }
 
-    LaunchedEffect(showHud, isPlaying) {
-        if (showHud && isPlaying && !useDirectFallback) {
+    LaunchedEffect(showHud, isPlaying, scrubbingSec) {
+        if (showHud && isPlaying && scrubbingSec == null && !useDirectFallback) {
             delay(3500)
             showHud = false
         }
@@ -359,8 +359,10 @@ private fun YouTubeWebViewGlassPlayer(
 
     DisposableEffect(videoId, retryCounter, useDirectFallback) {
         onDispose {
+            mainHandler.removeCallbacksAndMessages(null)
             runCatching {
                 webViewHolder[0]?.apply {
+                    onPause()
                     stopLoading()
                     loadUrl("about:blank")
                     removeAllViews()
@@ -797,6 +799,39 @@ private fun Media3DirectPlayer(
         }
     }
 
+    DisposableEffect(isFullscreen) {
+        val activity = context.findActivity()
+        if (activity != null) {
+            runCatching {
+                val window = activity.window
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (isFullscreen) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val lp = window.attributes
+                        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        window.attributes = lp
+                    }
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                } else {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+        onDispose {
+            val act = context.findActivity()
+            if (act != null && isFullscreen) {
+                runCatching {
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    WindowCompat.getInsetsController(act.window, act.window.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
+
     LaunchedEffect(exoPlayer) {
         while (true) {
             delay(10_000)
@@ -839,6 +874,18 @@ private fun Media3DirectPlayer(
                     userId = watermarkUserId,
                     fullName = watermarkName
                 )
+            }
+            if (isFullscreen && onToggleFullscreen != null) {
+                IconButton(
+                    onClick = onToggleFullscreen,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(36.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.FullscreenExit,
+                        contentDescription = "Exit Fullscreen",
+                        tint = Color.White
+                    )
+                }
             }
         }
         if (!isFullscreen) {

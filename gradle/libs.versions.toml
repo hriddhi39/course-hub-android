@@ -22,7 +22,6 @@ okhttp = "4.12.0"
 firebaseBom = "33.6.0"
 googleServices = "4.4.2"
 media3 = "1.5.0"
-youtubePlayer = "12.1.1"
 coil = "2.7.0"
 securityCrypto = "1.1.0-alpha06"
 splashScreen = "1.0.1"
@@ -83,8 +82,6 @@ firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging
 
 media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
 media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
-media3-session = { group = "androidx.media3", name = "media3-session", version.ref = "media3" }
-youtube-player = { group = "com.pierfrancescosoffritti.androidyoutubeplayer", name = "core", version.ref = "youtubePlayer" }
 
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }

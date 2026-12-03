@@ -23,6 +23,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -233,8 +234,11 @@ class AppUpdateManager @Inject constructor(
         }
 
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val targetApk = File(updatesDir, "coursehub-v${update.versionName}.apk")
+        val safeVer = update.versionName.replace(Regex("""[^A-Za-z0-9._-]"""), "_").ifBlank { "latest" }
+        val targetApk = File(updatesDir, "coursehub-v$safeVer.apk")
+        val tempApk = File(updatesDir, "coursehub-v$safeVer.apk.tmp")
         if (targetApk.exists()) targetApk.delete()
+        if (tempApk.exists()) tempApk.delete()
 
         val req = Request.Builder()
             .url(update.apkDownloadUrl)
@@ -251,27 +255,36 @@ class AppUpdateManager @Inject constructor(
                     emit(UpdateDownloadState.Error("Empty APK download response."))
                     return@flow
                 }
-                val total = body.contentLength().coerceAtLeast(1L)
+                val total = body.contentLength()
                 var downloaded = 0L
+                var lastEmittedPct = -1
                 val digest = MessageDigest.getInstance("SHA-256")
 
                 body.byteStream().use { input ->
-                    FileOutputStream(targetApk).use { output ->
+                    FileOutputStream(tempApk).use { output ->
                         val buffer = ByteArray(16 * 1024)
                         var read: Int
                         while (input.read(buffer).also { read = it } != -1) {
                             output.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
                             downloaded += read
-                            val pct = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
-                            emit(UpdateDownloadState.Downloading(pct, downloaded, total))
+                            val pct = if (total > 0L) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else 50
+                            if (pct != lastEmittedPct) {
+                                lastEmittedPct = pct
+                                emit(UpdateDownloadState.Downloading(pct, downloaded, total.coerceAtLeast(downloaded)))
+                            }
                         }
                     }
                 }
 
+                if (!tempApk.renameTo(targetApk)) {
+                    tempApk.copyTo(targetApk, overwrite = true)
+                    tempApk.delete()
+                }
+
                 emit(UpdateDownloadState.Verifying)
 
-                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val actualSha = digest.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
                 val expectedSha = update.sha256Checksum?.trim()?.lowercase()
                 if (!expectedSha.isNullOrBlank() && actualSha != expectedSha) {
                     targetApk.delete()
@@ -299,6 +312,7 @@ class AppUpdateManager @Inject constructor(
                 emit(UpdateDownloadState.ReadyToInstall(targetApk))
             }
         } catch (e: Exception) {
+            tempApk.delete()
             targetApk.delete()
             emit(UpdateDownloadState.Error(e.message ?: "Update download failed."))
         }
@@ -350,7 +364,7 @@ class AppUpdateManager @Inject constructor(
         return sigs.map { sig ->
             MessageDigest.getInstance("SHA-256")
                 .digest(sig.toByteArray())
-                .joinToString("") { "%02x".format(it) }
+                .joinToString("") { String.format(Locale.US, "%02x", it) }
         }.toSet()
     }
 

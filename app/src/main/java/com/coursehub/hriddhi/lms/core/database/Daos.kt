@@ -17,7 +17,7 @@ interface CourseDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCourses(courses: List<CachedCourseEntity>)
 
-    @Query("SELECT * FROM cached_lessons WHERE courseId = :courseId ORDER BY sortOrder ASC")
+    @Query("SELECT * FROM cached_lessons WHERE courseId = :courseId ORDER BY subjectSortOrder ASC, moduleSortOrder ASC, sortOrder ASC")
     fun observeCourseLessons(courseId: String): Flow<List<CachedLessonEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -181,6 +181,14 @@ interface ChatDao {
 
     @Query("DELETE FROM cached_messages WHERE conversationId = :conversationId")
     suspend fun clearMessagesForConversation(conversationId: String)
+
+    @Transaction
+    suspend fun replaceMessagesForConversation(conversationId: String, messages: List<CachedMessageEntity>) {
+        clearMessagesForConversation(conversationId)
+        if (messages.isNotEmpty()) {
+            upsertMessages(messages)
+        }
+    }
 
     @Query("SELECT * FROM chat_drafts WHERE conversationId = :conversationId")
     suspend fun getDraft(conversationId: String): ChatDraftEntity?

@@ -744,7 +744,7 @@ fun Modifier.waterSurfaceViewport(
                 if (engine.depressionAmount > 0.01f) {
                     val depR = cfg.depressionRadiusPx * (0.85f + 0.15f * engine.depressionAmount)
                     val depA = engine.depressionAmount * cfg.depressionStrength
-                    drawCircle(
+                    if (depR > 1f) drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
                                 Color.Black.copy(alpha = (0.24f * depA).coerceIn(0f, 0.26f)),

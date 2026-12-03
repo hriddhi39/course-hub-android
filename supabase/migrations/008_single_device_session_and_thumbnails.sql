@@ -119,6 +119,14 @@ CREATE POLICY "Admins can update course thumbnails"
             WHERE ur.user_id = auth.uid()
               AND ur.role IN ('super_admin', 'admin', 'course_manager', 'moderator', 'support_staff')
         )
+    )
+    WITH CHECK (
+        bucket_id = 'course-thumbnails'
+        AND EXISTS (
+            SELECT 1 FROM public.user_roles ur
+            WHERE ur.user_id = auth.uid()
+              AND ur.role IN ('super_admin', 'admin', 'course_manager', 'moderator', 'support_staff')
+        )
     );
 
 DROP POLICY IF EXISTS "Admins can delete course thumbnails" ON storage.objects;

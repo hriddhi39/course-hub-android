@@ -142,14 +142,18 @@ fun SuperAdminScreen(
     var toggleCerts by remember(currentSettings) { mutableStateOf(currentSettings.featureToggles.certificates) }
     var toggleWatermark by remember(currentSettings) { mutableStateOf(currentSettings.featureToggles.dynamicWatermark) }
 
-    var selectedUser by remember(state.students) { mutableStateOf(state.students.firstOrNull()) }
+    var selectedUser by remember { mutableStateOf(state.students.firstOrNull()) }
+    LaunchedEffect(state.students) {
+        val currentId = selectedUser?.id
+        selectedUser = state.students.firstOrNull { it.id == currentId } ?: state.students.firstOrNull()
+    }
     var selectedRole by remember { mutableStateOf("admin") }
     val rolesList = listOf("admin", "course_manager", "moderator", "support_staff", "super_admin")
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()
+        modifier = Modifier.fillMaxSize().imePadding()
     ) {
         item {
             Row(

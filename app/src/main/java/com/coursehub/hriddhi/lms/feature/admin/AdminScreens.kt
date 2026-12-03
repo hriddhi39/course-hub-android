@@ -6,11 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -380,7 +375,9 @@ class AdminViewModel @Inject constructor(
                     authRepository.emitToast("Thumbnail uploaded ✓")
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(isUploading = false, error = e.message ?: "Thumbnail upload failed.") }
+                    val msg = e.message ?: "Thumbnail upload failed."
+                    _uiState.update { it.copy(isUploading = false, error = msg) }
+                    authRepository.emitToast(msg, isError = true)
                 }
         }
     }
@@ -638,12 +635,9 @@ class AdminViewModel @Inject constructor(
                     allowDownload = slideAllowDownload
                 )
                 if (uploadRes.isFailure) {
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            error = uploadRes.exceptionOrNull()?.message ?: "Slide PDF upload failed."
-                        )
-                    }
+                    val msg = uploadRes.exceptionOrNull()?.message ?: "Slide PDF upload failed."
+                    _uiState.update { it.copy(isSaving = false, error = msg) }
+                    authRepository.emitToast(msg, isError = true)
                     return@launch
                 }
                 attachedDocId = uploadRes.getOrNull()
@@ -663,11 +657,14 @@ class AdminViewModel @Inject constructor(
                 authRepository.emitToast("Lecture saved ✓")
                 onSuccess()
                 refreshCoursesOnly(showToast = false)
+                if (slidePdfUri != null) refreshDocumentsOnly(showToast = false)
                 session.value?.userId?.let { uid ->
                     viewModelScope.launch { runCatching { studentRepository.refreshCourseCurriculum(uid, courseId) } }
                 }
             }.onFailure { e ->
-                _uiState.update { it.copy(isSaving = false, error = e.message) }
+                val msg = e.message ?: "Could not save lecture."
+                _uiState.update { it.copy(isSaving = false, error = msg) }
+                authRepository.emitToast(msg, isError = true)
             }
         }
     }
@@ -705,12 +702,9 @@ class AdminViewModel @Inject constructor(
                     allowDownload = slideAllowDownload
                 )
                 if (uploadRes.isFailure) {
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            error = uploadRes.exceptionOrNull()?.message ?: "Slide PDF upload failed."
-                        )
-                    }
+                    val msg = uploadRes.exceptionOrNull()?.message ?: "Slide PDF upload failed."
+                    _uiState.update { it.copy(isSaving = false, error = msg) }
+                    authRepository.emitToast(msg, isError = true)
                     return@launch
                 }
                 attachedDocId = uploadRes.getOrNull()
@@ -728,11 +722,14 @@ class AdminViewModel @Inject constructor(
                 authRepository.emitToast("Lecture updated ✓")
                 onSuccess()
                 refreshCoursesOnly(showToast = false)
+                if (slidePdfUri != null) refreshDocumentsOnly(showToast = false)
                 session.value?.userId?.let { uid ->
                     viewModelScope.launch { runCatching { studentRepository.refreshCourseCurriculum(uid, courseId) } }
                 }
             }.onFailure { e ->
-                _uiState.update { it.copy(isSaving = false, error = e.message) }
+                val msg = e.message ?: "Could not update lecture."
+                _uiState.update { it.copy(isSaving = false, error = msg) }
+                authRepository.emitToast(msg, isError = true)
             }
         }
     }
@@ -830,7 +827,9 @@ class AdminViewModel @Inject constructor(
                     refreshDocumentsOnly(showToast = false)
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(isUploading = false, error = e.message ?: "Document upload failed.") }
+                    val msg = e.message ?: "Document upload failed."
+                    _uiState.update { it.copy(isUploading = false, error = msg) }
+                    authRepository.emitToast(msg, isError = true)
                 }
         }
     }
@@ -1466,8 +1465,16 @@ fun AdminControlCenterScreen(
             "Enrollments" -> {
                 if (activeSession.canEditEnrollments) {
                     item {
-                        var selectedStudent by remember(state.students) { mutableStateOf(state.students.firstOrNull()) }
-                    var selectedCourse by remember(state.courses) { mutableStateOf(state.courses.firstOrNull()) }
+                        var selectedStudent by remember { mutableStateOf(state.students.firstOrNull()) }
+                    var selectedCourse by remember { mutableStateOf(state.courses.firstOrNull()) }
+                    LaunchedEffect(state.students) {
+                        val currentId = selectedStudent?.id
+                        selectedStudent = state.students.firstOrNull { it.id == currentId } ?: state.students.firstOrNull()
+                    }
+                    LaunchedEffect(state.courses) {
+                        val currentId = selectedCourse?.id
+                        selectedCourse = state.courses.firstOrNull { it.id == currentId } ?: state.courses.firstOrNull()
+                    }
                     var isFreeGrant by remember { mutableStateOf(false) }
                     var amountText by remember { mutableStateOf("0") }
                     var notes by remember { mutableStateOf("") }
@@ -1684,7 +1691,11 @@ fun AdminControlCenterScreen(
 
             "PDF & DOCX Vault" -> {
                 item {
-                    var selectedCourse by remember(state.courses) { mutableStateOf(state.courses.firstOrNull()) }
+                    var selectedCourse by remember { mutableStateOf(state.courses.firstOrNull()) }
+                    LaunchedEffect(state.courses) {
+                        val currentId = selectedCourse?.id
+                        selectedCourse = state.courses.firstOrNull { it.id == currentId } ?: state.courses.firstOrNull()
+                    }
                     var docTitle by remember { mutableStateOf("") }
                     var category by remember { mutableStateOf("Lecture Notes") }
                     var allowDownload by remember { mutableStateOf(false) }
@@ -1697,10 +1708,12 @@ fun AdminControlCenterScreen(
                         if (uri != null) {
                             pickedUri = uri
                             var name = "document.pdf"
-                            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                                if (cursor.moveToFirst() && idx >= 0) {
-                                    name = cursor.getString(idx) ?: name
+                            runCatching {
+                                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                    if (cursor.moveToFirst() && idx >= 0) {
+                                        name = cursor.getString(idx) ?: name
+                                    }
                                 }
                             }
                             pickedFileName = name
@@ -1871,6 +1884,7 @@ fun AdminControlCenterScreen(
             existing = editingCourse,
             isUploading = state.isUploading,
             isSaving = state.isSaving,
+            errorMessage = state.error,
             onUploadThumb = { uri, onReady -> viewModel.uploadThumbnail(uri, onReady) },
             onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, structureType, createDefaultChap ->
                 viewModel.saveCourse(
@@ -1927,6 +1941,7 @@ private fun CourseEditorBottomSheet(
     existing: CourseDto?,
     isUploading: Boolean,
     isSaving: Boolean,
+    errorMessage: String? = null,
     onUploadThumb: (Uri, (String) -> Unit) -> Unit,
     onSave: (String, String, String, String, String, String, String, String, Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -2054,6 +2069,9 @@ private fun CourseEditorBottomSheet(
                     LiquidDropletSwitch(checked = createDefaultChapter, onCheckedChange = { createDefaultChapter = it })
                 }
             }
+            errorMessage?.let { err ->
+                Text(err, color = CourseHubPalette.AuroraCoral, style = MaterialTheme.typography.bodyMedium)
+            }
             PrismaticPillButton(
                 text = if (existing == null) "Publish Course" else "Save Changes",
                 loading = isSaving,
@@ -2161,10 +2179,12 @@ fun AdminCourseCurriculumScreen(
 
     fun queryDisplayName(uri: Uri, fallback: String): String {
         var name = fallback
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (cursor.moveToFirst() && idx >= 0) {
-                name = cursor.getString(idx) ?: fallback
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cursor.moveToFirst() && idx >= 0) {
+                    name = cursor.getString(idx) ?: fallback
+                }
             }
         }
         return name
@@ -2889,6 +2909,9 @@ fun AdminCourseCurriculumScreen(
                     }
                 }
 
+                state.error?.let { err ->
+                    Text(err, color = CourseHubPalette.AuroraCoral, style = MaterialTheme.typography.bodyMedium)
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -3029,6 +3052,9 @@ fun AdminCourseCurriculumScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                state.error?.let { err ->
+                    Text(err, color = CourseHubPalette.AuroraCoral, style = MaterialTheme.typography.bodyMedium)
+                }
                 PrismaticPillButton(
                     text = if (state.isUploading) "Uploading..." else "Upload PDF to Chapter",
                     loading = state.isUploading,
@@ -3060,6 +3086,7 @@ fun AdminCourseCurriculumScreen(
             existing = course,
             isUploading = state.isUploading,
             isSaving = state.isSaving,
+            errorMessage = state.error,
             onUploadThumb = { uri, onReady -> viewModel.uploadThumbnail(uri, onReady) },
             onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, structureType, _ ->
                 viewModel.saveCourse(

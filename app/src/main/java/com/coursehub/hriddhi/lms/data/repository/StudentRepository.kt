@@ -3,7 +3,9 @@ package com.coursehub.hriddhi.lms.data.repository
 import android.content.Context
 import com.coursehub.hriddhi.lms.core.database.*
 import com.coursehub.hriddhi.lms.core.network.ConnectivityMonitor
+import com.coursehub.hriddhi.lms.core.media.YouTubeUtils
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
+import com.coursehub.hriddhi.lms.core.network.toReadableApiMessage
 import com.coursehub.hriddhi.lms.core.sync.OfflineSyncWorker
 import com.coursehub.hriddhi.lms.data.model.*
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -288,7 +290,7 @@ class StudentRepository @Inject constructor(
                     title = l.title,
                     description = l.description,
                     youtubeUrl = l.youtubeUrl,
-                    youtubeVideoId = l.youtubeVideoId,
+                    youtubeVideoId = l.youtubeVideoId ?: YouTubeUtils.extractVideoId(l.youtubeUrl),
                     slideUrl = l.slideUrl,
                     slideTitle = l.slideTitle,
                     documentId = l.documentId,
@@ -392,6 +394,8 @@ class StudentRepository @Inject constructor(
                 OfflineSyncWorker.schedule(context)
             }
             Unit
+        }.recoverCatching { e ->
+            throw IllegalStateException(e.toReadableApiMessage("Could not save note."), e)
         }
 
     suspend fun markNotificationRead(id: String) {
