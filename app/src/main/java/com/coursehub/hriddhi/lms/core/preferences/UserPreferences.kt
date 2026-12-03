@@ -30,11 +30,16 @@ enum class GlassUiStyle(val wire: String, val label: String, val subtitle: Strin
         "obsidian_clear",
         "Obsidian Liquid Clear",
         "WWDC Clear Refraction + Obsidian Graphite"
+    ),
+    WATER_RIPPLE(
+        "water_ripple",
+        "Water Ripple UI",
+        "Apple Liquid Glass + Realistic Water Physics"
     );
 
     companion object {
         fun fromWire(wire: String?): GlassUiStyle =
-            entries.firstOrNull { it.wire.equals(wire, ignoreCase = true) } ?: CLASSIC
+            entries.firstOrNull { it.wire.equals(wire, ignoreCase = true) } ?: WATER_RIPPLE
     }
 }
 
@@ -44,7 +49,8 @@ data class AppPreferencesState(
     val hapticsEnabled: Boolean = true,
     val privacyBlurEnabled: Boolean = false,
     val accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
-    val uiStyle: String = GlassUiStyle.CLASSIC.wire,
+    val uiStyle: String = GlassUiStyle.WATER_RIPPLE.wire,
+    val waterQuality: String = "auto",
     val pushMessagesEnabled: Boolean = true,
     val pushAnnouncementsEnabled: Boolean = true,
     val lastKnownFcmToken: String = ""
@@ -61,19 +67,24 @@ class UserPreferences @Inject constructor(
         val PRIVACY_BLUR = booleanPreferencesKey("privacy_blur")
         val ACCENT_TINT = stringPreferencesKey("accent_tint")
         val UI_STYLE = stringPreferencesKey("ui_style")
+        val WATER_QUALITY = stringPreferencesKey("water_quality")
         val PUSH_MESSAGES = booleanPreferencesKey("push_messages")
         val PUSH_ANNOUNCEMENTS = booleanPreferencesKey("push_announcements")
         val LAST_FCM_TOKEN = stringPreferencesKey("last_fcm_token")
     }
 
     val state: Flow<AppPreferencesState> = context.dataStore.data.map { prefs ->
+        // Default to Water Ripple UI only when no saved theme preference exists;
+        // preserve any explicitly saved Classic or Obsidian preference untouched.
+        val savedStyle = prefs[Keys.UI_STYLE]
         AppPreferencesState(
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             privacyBlurEnabled = prefs[Keys.PRIVACY_BLUR] ?: false,
             accentTint = prefs[Keys.ACCENT_TINT] ?: GlassAccentTint.AURORA_AQUA.wire,
-            uiStyle = prefs[Keys.UI_STYLE] ?: GlassUiStyle.CLASSIC.wire,
+            uiStyle = if (savedStyle.isNullOrBlank()) GlassUiStyle.WATER_RIPPLE.wire else savedStyle,
+            waterQuality = prefs[Keys.WATER_QUALITY] ?: "auto",
             pushMessagesEnabled = prefs[Keys.PUSH_MESSAGES] ?: true,
             pushAnnouncementsEnabled = prefs[Keys.PUSH_ANNOUNCEMENTS] ?: true,
             lastKnownFcmToken = prefs[Keys.LAST_FCM_TOKEN] ?: ""
@@ -102,6 +113,14 @@ class UserPreferences @Inject constructor(
 
     suspend fun setUiStyle(styleWire: String) {
         context.dataStore.edit { it[Keys.UI_STYLE] = GlassUiStyle.fromWire(styleWire).wire }
+    }
+
+    suspend fun setWaterQuality(qualityWire: String) {
+        val normalized = when (qualityWire.lowercase()) {
+            "high", "medium", "low", "auto" -> qualityWire.lowercase()
+            else -> "auto"
+        }
+        context.dataStore.edit { it[Keys.WATER_QUALITY] = normalized }
     }
 
     suspend fun setPushMessagesEnabled(enabled: Boolean) {

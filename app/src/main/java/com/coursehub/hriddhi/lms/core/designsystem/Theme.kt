@@ -26,6 +26,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.coursehub.hriddhi.lms.core.designsystem.water.LocalWaterRippleEngine
+import com.coursehub.hriddhi.lms.core.designsystem.water.WaterQualityPreset
+import com.coursehub.hriddhi.lms.core.designsystem.water.WaterRippleEngine
+import com.coursehub.hriddhi.lms.core.designsystem.water.rememberPerformanceQualityManager
 import com.coursehub.hriddhi.lms.core.preferences.GlassAccentTint
 import com.coursehub.hriddhi.lms.core.preferences.GlassUiStyle
 
@@ -42,6 +46,14 @@ object CourseHubPalette {
     val Graphite800 = Color(0xFF252A33)
     val LiquidSilver = Color(0xFFE5ECF6)
     val LiquidCyan = Color(0xFF38BDF8)
+
+    // Water Ripple UI (Deep Charcoal Liquid + Apple Optical Glass)
+    val DeepWater950 = Color(0xFF05080E)
+    val DeepWater900 = Color(0xFF0B111C)
+    val DeepWater850 = Color(0xFF121B2B)
+    val WaterCyan = Color(0xFF38BDF8)
+    val WaterElectricBlue = Color(0xFF3B82F6)
+    val WaterViolet = Color(0xFF8B5CF6)
 
     val LightBase = Color(0xFFEAF1FC)
     val LightTextPrimary = Color(0xFF0B1120)
@@ -143,12 +155,34 @@ private val ObsidianLiquidClearGlassColors = GlassColors(
     accentSecondary = CourseHubPalette.LiquidSilver
 )
 
+private val WaterRippleDarkGlassColors = GlassColors(
+    isDark = true,
+    baseBg = CourseHubPalette.DeepWater950,
+    cardGradientStart = Color(0x22FFFFFF),
+    cardGradientMid = Color(0x78101928),
+    cardGradientEnd = Color(0xB8070C14),
+    topGloss = Color(0x2AFFFFFF),
+    elevatedSurface = Color(0xA60C1320),
+    glassBorder = Color(0x2CE2F1FF),
+    specularHighlight = Color(0x88FFFFFF),
+    textPrimary = Color(0xFFF8FAFC),
+    textSecondary = Color(0xFFA7B8CE),
+    aura1 = CourseHubPalette.WaterElectricBlue.copy(alpha = 0.34f),
+    aura2 = CourseHubPalette.WaterCyan.copy(alpha = 0.30f),
+    aura3 = CourseHubPalette.WaterViolet.copy(alpha = 0.26f),
+    aura4 = CourseHubPalette.AuroraMint.copy(alpha = 0.18f),
+    accentPrimary = CourseHubPalette.WaterCyan,
+    accentSecondary = CourseHubPalette.WaterViolet
+)
+
 val LocalGlassColors = compositionLocalOf { DarkGlassColors }
 val LocalReducedMotion = compositionLocalOf { false }
 val LocalHapticsEnabled = compositionLocalOf { true }
 val LocalPrivacyBlur = compositionLocalOf { false }
 val LocalAccentTint = compositionLocalOf { GlassAccentTint.AURORA_AQUA }
-val LocalGlassUiStyle = compositionLocalOf { GlassUiStyle.CLASSIC }
+val LocalGlassUiStyle = compositionLocalOf { GlassUiStyle.WATER_RIPPLE }
+val LocalWaterQualityPreset = compositionLocalOf { WaterQualityPreset.AUTO }
+val LocalAppInForeground = compositionLocalOf { true }
 
 @Composable
 fun rememberSafeHaptic(): (HapticFeedbackType) -> Unit {
@@ -191,6 +225,22 @@ private val ObsidianClearColorScheme = darkColorScheme(
     onSurface = Color(0xFFF8FAFC),
     surfaceVariant = CourseHubPalette.Graphite850,
     onSurfaceVariant = Color(0xFF9AA4B2),
+    error = CourseHubPalette.AuroraCoral,
+    onError = Color.White
+)
+
+private val WaterRippleColorScheme = darkColorScheme(
+    primary = CourseHubPalette.WaterCyan,
+    onPrimary = CourseHubPalette.DeepWater950,
+    secondary = CourseHubPalette.WaterViolet,
+    onSecondary = Color.White,
+    tertiary = CourseHubPalette.AuroraLime,
+    background = CourseHubPalette.DeepWater950,
+    onBackground = Color(0xFFF8FAFC),
+    surface = CourseHubPalette.DeepWater900,
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = CourseHubPalette.DeepWater850,
+    onSurfaceVariant = Color(0xFFA7B8CE),
     error = CourseHubPalette.AuroraCoral,
     onError = Color.White
 )
@@ -288,6 +338,25 @@ private fun applyAccentTint(
             )
         }
     }
+    if (style == GlassUiStyle.WATER_RIPPLE) {
+        return when (tint) {
+            GlassAccentTint.AURORA_AQUA -> base
+            GlassAccentTint.ROYAL_VIOLET -> base.copy(
+                aura1 = CourseHubPalette.AuroraViolet.copy(alpha = 0.34f),
+                aura2 = CourseHubPalette.WaterElectricBlue.copy(alpha = 0.26f),
+                aura3 = CourseHubPalette.WaterCyan.copy(alpha = 0.22f),
+                accentPrimary = CourseHubPalette.AuroraViolet,
+                accentSecondary = CourseHubPalette.WaterCyan
+            )
+            GlassAccentTint.EMERALD_MINT -> base.copy(
+                aura1 = CourseHubPalette.AuroraMint.copy(alpha = 0.30f),
+                aura2 = CourseHubPalette.WaterCyan.copy(alpha = 0.26f),
+                aura3 = CourseHubPalette.AuroraLime.copy(alpha = 0.18f),
+                accentPrimary = CourseHubPalette.AuroraMint,
+                accentSecondary = CourseHubPalette.WaterCyan
+            )
+        }
+    }
     val isDark = base.isDark
     return when (tint) {
         GlassAccentTint.AURORA_AQUA -> base
@@ -317,7 +386,9 @@ fun CourseHubTheme(
     hapticsEnabled: Boolean = true,
     privacyBlurEnabled: Boolean = false,
     accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
-    uiStyle: String = GlassUiStyle.CLASSIC.wire,
+    uiStyle: String = GlassUiStyle.WATER_RIPPLE.wire,
+    waterQuality: String = WaterQualityPreset.AUTO.wire,
+    isAppInForeground: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -333,9 +404,14 @@ fun CourseHubTheme(
     val effectiveReducedMotion = userReducedMotion || systemReducedMotion
     val resolvedTint = remember(accentTint) { GlassAccentTint.fromWire(accentTint) }
     val resolvedStyle = remember(uiStyle) { GlassUiStyle.fromWire(uiStyle) }
+    val resolvedQualityPreset = remember(waterQuality) { WaterQualityPreset.fromWire(waterQuality) }
+
+    val qualityManager = rememberPerformanceQualityManager(userPreset = resolvedQualityPreset)
+    val waterEngine = remember(qualityManager) { WaterRippleEngine(qualityManager) }
 
     val basePalette = when (resolvedStyle) {
         GlassUiStyle.OBSIDIAN_LIQUID_CLEAR -> ObsidianLiquidClearGlassColors
+        GlassUiStyle.WATER_RIPPLE -> WaterRippleDarkGlassColors
         GlassUiStyle.CLASSIC -> if (darkTheme) DarkGlassColors else LightGlassColors
     }
     val targetGlass = remember(basePalette, resolvedTint, resolvedStyle) {
@@ -380,6 +456,8 @@ fun CourseHubTheme(
     val dynamicColorScheme = when {
         resolvedStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR ->
             ObsidianClearColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
+        resolvedStyle == GlassUiStyle.WATER_RIPPLE ->
+            WaterRippleColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         darkTheme ->
             DarkColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         else ->
@@ -392,7 +470,10 @@ fun CourseHubTheme(
         LocalHapticsEnabled provides hapticsEnabled,
         LocalPrivacyBlur provides privacyBlurEnabled,
         LocalAccentTint provides resolvedTint,
-        LocalGlassUiStyle provides resolvedStyle
+        LocalGlassUiStyle provides resolvedStyle,
+        LocalWaterQualityPreset provides resolvedQualityPreset,
+        LocalAppInForeground provides isAppInForeground,
+        LocalWaterRippleEngine provides if (resolvedStyle == GlassUiStyle.WATER_RIPPLE) waterEngine else null
     ) {
         MaterialTheme(
             colorScheme = dynamicColorScheme,

@@ -308,7 +308,7 @@ class AppUpdateManager @Inject constructor(
     private fun verifyApkMatchesInstalledSigner(apkFile: File): Boolean {
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         } else {
             PackageManager.GET_SIGNATURES
         }
@@ -338,8 +338,12 @@ class AppUpdateManager @Inject constructor(
     @Suppress("DEPRECATION")
     private fun extractSignerDigests(info: android.content.pm.PackageInfo): Set<String> {
         val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = info.signingInfo ?: return emptySet()
-            (if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory).orEmpty()
+            val signingInfo = info.signingInfo
+            if (signingInfo != null) {
+                (if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory).orEmpty()
+            } else {
+                info.signatures.orEmpty()
+            }
         } else {
             info.signatures.orEmpty()
         }

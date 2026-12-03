@@ -2,6 +2,8 @@ package com.coursehub.hriddhi.lms.feature.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +27,7 @@ import com.coursehub.hriddhi.lms.core.config.AppConfig
 import com.coursehub.hriddhi.lms.core.designsystem.*
 import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
 import com.coursehub.hriddhi.lms.core.preferences.GlassAccentTint
+import com.coursehub.hriddhi.lms.core.designsystem.water.WaterQualityPreset
 import com.coursehub.hriddhi.lms.core.preferences.GlassUiStyle
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
 import com.coursehub.hriddhi.lms.core.updater.*
@@ -92,6 +95,7 @@ class SettingsViewModel @Inject constructor(
     fun setPrivacyBlur(enabled: Boolean) = viewModelScope.launch { preferences.setPrivacyBlurEnabled(enabled) }
     fun setAccentTint(wire: String) = viewModelScope.launch { preferences.setAccentTint(wire) }
     fun setUiStyle(wire: String) = viewModelScope.launch { preferences.setUiStyle(wire) }
+    fun setWaterQuality(wire: String) = viewModelScope.launch { preferences.setWaterQuality(wire) }
     fun setPushMessages(enabled: Boolean) = viewModelScope.launch { preferences.setPushMessagesEnabled(enabled) }
     fun setPushAnnouncements(enabled: Boolean) = viewModelScope.launch { preferences.setPushAnnouncementsEnabled(enabled) }
 
@@ -230,29 +234,77 @@ fun SettingsScreen(
 
                     Spacer(Modifier.height(2.dp))
                     Text("Liquid Glass UI Theme Style", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         GlassUiStyle.entries.forEach { styleOption ->
-                            val isSelected = prefs.uiStyle.equals(styleOption.wire, ignoreCase = true)
-                            GlassBadge(
-                                text = if (isSelected) "✓ ${styleOption.label}" else styleOption.label,
-                                color = if (isSelected) glass.accentPrimary else glass.textSecondary,
+                            val isSelected = GlassUiStyle.fromWire(prefs.uiStyle) == styleOption
+                            LiquidGlassCard(
+                                cornerRadius = 16.dp,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                                onClick = {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    viewModel.setUiStyle(styleOption.wire)
+                                },
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setUiStyle(styleOption.wire)
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(glass.accentPrimary.copy(alpha = 0.09f))
+                                                .border(
+                                                    1.4.dp,
+                                                    glass.accentPrimary.copy(alpha = 0.72f),
+                                                    RoundedCornerShape(16.dp)
+                                                )
+                                        } else Modifier
+                                    )
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = styleOption.label,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (isSelected) glass.accentPrimary else glass.textPrimary
+                                        )
+                                        Text(
+                                            text = styleOption.subtitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = glass.textSecondary
+                                        )
                                     }
-                            )
+                                    Spacer(Modifier.width(8.dp))
+                                    GlassBadge(
+                                        text = if (isSelected) "✓ Active" else "Select",
+                                        color = if (isSelected) glass.accentPrimary else glass.textSecondary
+                                    )
+                                }
+                            }
                         }
                     }
-                    Text(
-                        text = GlassUiStyle.fromWire(prefs.uiStyle).subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = glass.textSecondary
-                    )
+                    if (GlassUiStyle.fromWire(prefs.uiStyle) == GlassUiStyle.WATER_RIPPLE) {
+                        Spacer(Modifier.height(2.dp))
+                        Text("Water Physics Quality", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(WaterQualityPreset.entries) { preset ->
+                                val isSelected = WaterQualityPreset.fromWire(prefs.waterQuality) == preset
+                                GlassBadge(
+                                    text = if (isSelected) "✓ ${preset.label}" else preset.label,
+                                    color = if (isSelected) glass.accentPrimary else glass.textSecondary,
+                                    modifier = Modifier.clickable {
+                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setWaterQuality(preset.wire)
+                                    }
+                                )
+                            }
+                        }
+                    }
 
                     Spacer(Modifier.height(4.dp))
                     Text("Liquid Glass Accent Tint", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)

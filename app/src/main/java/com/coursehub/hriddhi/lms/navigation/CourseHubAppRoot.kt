@@ -28,6 +28,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.coursehub.hriddhi.lms.core.designsystem.*
+import com.coursehub.hriddhi.lms.core.designsystem.water.LiquidMotionTokens
 import com.coursehub.hriddhi.lms.core.network.ConnectivityMonitor
 import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
@@ -206,7 +207,9 @@ fun CourseHubAppRoot(
         hapticsEnabled = prefs.hapticsEnabled,
         privacyBlurEnabled = prefs.privacyBlurEnabled,
         accentTint = prefs.accentTint,
-        uiStyle = prefs.uiStyle
+        uiStyle = prefs.uiStyle,
+        waterQuality = prefs.waterQuality,
+        isAppInForeground = isAppInForeground
     ) {
         // Strict global Privacy Display (FLAG_SECURE):
         // ONLY staff roles (Super Admin, Admin, Course Manager, Moderator, Support Staff) are exempt.
@@ -303,26 +306,31 @@ fun CourseHubAppRoot(
                         Column(modifier = Modifier.fillMaxSize()) {
                             OfflineStatusBanner(isOffline = !isOnline, pendingSyncCount = pendingSync)
 
+                            val reducedNav = prefs.reducedMotion
                             NavHost(
                                 navController = navController,
                                 startDestination = Routes.MAIN_TABS,
                                 enterTransition = {
-                                    fadeIn(tween(220)) +
-                                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 7 } +
-                                        scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.97f)
+                                    if (reducedNav) EnterTransition.None
+                                    else fadeIn(LiquidMotionTokens.pageEnterTween(260)) +
+                                        slideInHorizontally(LiquidMotionTokens.pageEnterTween()) { it / 6 } +
+                                        scaleIn(LiquidMotionTokens.pageEnterTween(), initialScale = 0.965f)
                                 },
                                 exitTransition = {
-                                    fadeOut(tween(180)) +
-                                        scaleOut(tween(260, easing = FastOutSlowInEasing), targetScale = 0.97f)
+                                    if (reducedNav) ExitTransition.None
+                                    else fadeOut(LiquidMotionTokens.pageExitTween(220)) +
+                                        scaleOut(LiquidMotionTokens.pageExitTween(), targetScale = 0.968f)
                                 },
                                 popEnterTransition = {
-                                    fadeIn(tween(200)) +
-                                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 10 } +
-                                        scaleIn(tween(260, easing = FastOutSlowInEasing), initialScale = 0.97f)
+                                    if (reducedNav) EnterTransition.None
+                                    else fadeIn(LiquidMotionTokens.pageEnterTween(240)) +
+                                        slideInHorizontally(LiquidMotionTokens.pageEnterTween(340)) { -it / 9 } +
+                                        scaleIn(LiquidMotionTokens.pageEnterTween(340), initialScale = 0.968f)
                                 },
                                 popExitTransition = {
-                                    fadeOut(tween(180)) +
-                                        slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 7 }
+                                    if (reducedNav) ExitTransition.None
+                                    else fadeOut(LiquidMotionTokens.pageExitTween(200)) +
+                                        slideOutHorizontally(LiquidMotionTokens.pageExitTween(320)) { it / 6 }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
