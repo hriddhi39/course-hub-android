@@ -7,6 +7,15 @@ import retrofit2.http.*
 
 interface CourseHubApi {
 
+    @GET("api/auth/session")
+    suspend fun checkDeviceSession(): DeviceSessionCheckResponse
+
+    @POST("api/auth/session")
+    suspend fun claimDeviceSession(@Body body: DeviceSessionRequest): DeviceSessionClaimResponse
+
+    @DELETE("api/auth/session")
+    suspend fun clearDeviceSession(): OkResponse
+
     @GET("api/documents/{docId}/access")
     suspend fun getDocumentSignedAccess(@Path("docId") docId: String): DocumentAccessResponse
 

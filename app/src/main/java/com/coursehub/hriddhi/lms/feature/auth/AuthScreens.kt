@@ -49,6 +49,11 @@ class AuthViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+    val displacedSessionNotice: StateFlow<String?> = authRepository.displacedSessionNotice
+
+    fun dismissDisplacedNotice() {
+        authRepository.clearDisplacedSessionNotice()
+    }
 
     fun signIn(email: String, password: String) {
         if (email.isBlank() || password.isBlank()) {
@@ -132,6 +137,7 @@ fun LoginScreen(
     viewModel: AuthViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
+    val displacedNotice by viewModel.displacedSessionNotice.collectAsState()
     val glass = LocalGlassColors.current
     val triggerHaptic = rememberSafeHaptic()
     val focusManager = LocalFocusManager.current
@@ -185,6 +191,52 @@ fun LoginScreen(
                     )
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+
+            AnimatedVisibility(visible = !displacedNotice.isNullOrBlank()) {
+                Column {
+                    LiquidGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Devices,
+                                contentDescription = null,
+                                tint = CourseHubPalette.AuroraAmber,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Active Session Moved to Another Device",
+                                    color = CourseHubPalette.AuroraAmber,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = displacedNotice.orEmpty(),
+                                    color = glass.textSecondary,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.dismissDisplacedNotice() },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = glass.textSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
             }
 
             LiquidGlassCard(

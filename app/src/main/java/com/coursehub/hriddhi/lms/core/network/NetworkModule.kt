@@ -15,6 +15,7 @@ import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.storage.Storage
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -30,12 +31,16 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
+    const val KEY_DEVICE_SESSION_ID = "ch_device_session_id"
+
+    @OptIn(ExperimentalSerializationApi::class)
     @Provides
     @Singleton
     fun provideJson(): Json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
         encodeDefaults = true
+        explicitNulls = false
         isLenient = true
     }
 
@@ -64,7 +69,10 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(supabase: SupabaseClient): OkHttpClient {
+    fun provideOkHttpClient(
+        supabase: SupabaseClient,
+        secureStorage: SecureStorage
+    ): OkHttpClient {
         val apiHost = AppConfig.apiBaseUrl.toHttpUrlOrNull()?.host
 
         val authInterceptor = Interceptor { chain ->
@@ -82,6 +90,12 @@ object NetworkModule {
                 if (!token.isNullOrBlank()) {
                     reqBuilder.header("Authorization", "Bearer $token")
                 }
+                val deviceSessionId = runCatching {
+                    secureStorage.getString(KEY_DEVICE_SESSION_ID)
+                }.getOrNull()
+                if (!deviceSessionId.isNullOrBlank()) {
+                    reqBuilder.header("X-Device-Session", deviceSessionId)
+                }
             }
             chain.proceed(reqBuilder.build())
         }
@@ -98,6 +112,7 @@ object NetworkModule {
                     level = HttpLoggingInterceptor.Level.BASIC
                     redactHeader("Authorization")
                     redactHeader("Cookie")
+                    redactHeader("X-Device-Session")
                 }
             )
         }

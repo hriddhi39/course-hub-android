@@ -13,13 +13,15 @@ import org.junit.Test
 class WaterRipplePhysicsTest {
 
     @Test
-    fun spawnsAtExactCoordinatesAndPropagatesUntilDissipated() {
+    fun spawnsCompactTapAtExactCoordinatesAndDissipatesCleanly() {
         val qm = PerformanceQualityManager(
             initialHardwareQuality = ResolvedWaterQuality.HIGH,
             supportsRuntimeShader = true,
             density = 3f
         )
         val engine = WaterRippleEngine(qm)
+        assertTrue(engine.config.maxRadiusPx <= 120f * 3f)
+
         engine.onPointerDown(Offset(142f, 288f))
         assertTrue(engine.hasActiveSimulation)
         assertTrue(engine.isFingerPressed)
@@ -30,11 +32,40 @@ class WaterRipplePhysicsTest {
         assertFalse(engine.isFingerPressed)
         assertEquals(2, engine.activeRippleCount())
 
-        // Step past max ripple duration (0.92s) and verify clean idle sleep
-        repeat(80) { engine.step(0.02f) }
+        // Step past max ripple duration and verify clean 0% GPU idle sleep
+        repeat(60) { engine.step(0.02f) }
         assertFalse(engine.hasActiveSimulation)
         assertEquals(0, engine.activeRippleCount())
         assertEquals(0f, engine.depressionAmount, 0.001f)
+    }
+
+    @Test
+    fun emitsDirectionalFluidWakeOnScrollWithoutExtraCircularDropOnRelease() {
+        val qm = PerformanceQualityManager(
+            initialHardwareQuality = ResolvedWaterQuality.HIGH,
+            supportsRuntimeShader = true,
+            density = 3f
+        )
+        val engine = WaterRippleEngine(qm)
+        engine.onPointerDown(Offset(200f, 800f))
+        val ripplesAfterDown = engine.activeRippleCount()
+
+        // Drag upward (scroll gesture)
+        engine.onPointerMove(Offset(200f, 700f), exceededScrollSlop = true)
+        engine.onPointerMove(Offset(200f, 580f), exceededScrollSlop = true)
+        assertTrue(engine.isDraggingWake)
+        assertTrue(engine.activeWakeCount() >= 2)
+
+        // Release after scroll must NOT spawn an extra circular tap ripple
+        engine.onPointerRelease(Offset(200f, 560f), wasScrollGesture = true)
+        assertFalse(engine.isFingerPressed)
+        assertFalse(engine.isDraggingWake)
+        assertEquals(ripplesAfterDown, engine.activeRippleCount())
+
+        // Step until both ripples and wakes dissipate cleanly
+        repeat(60) { engine.step(0.02f) }
+        assertFalse(engine.hasActiveSimulation)
+        assertEquals(0, engine.activeWakeCount())
     }
 
     @Test

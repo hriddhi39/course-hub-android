@@ -552,7 +552,7 @@ private fun YouTubeWebViewGlassPlayer(
         }
 
         // Dynamic Moving Anti-Piracy Watermark over Video
-        if (showWatermark && watermarkEmail.isNotBlank()) {
+        if (showWatermark && (watermarkUserId.isNotBlank() || watermarkName.isNotBlank())) {
             DynamicWatermarkOverlay(
                 email = watermarkEmail,
                 userId = watermarkUserId,
@@ -833,7 +833,7 @@ private fun Media3DirectPlayer(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            if (showWatermark && watermarkEmail.isNotBlank()) {
+            if (showWatermark && (watermarkUserId.isNotBlank() || watermarkName.isNotBlank())) {
                 DynamicWatermarkOverlay(
                     email = watermarkEmail,
                     userId = watermarkUserId,

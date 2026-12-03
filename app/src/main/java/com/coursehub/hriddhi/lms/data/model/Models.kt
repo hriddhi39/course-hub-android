@@ -17,6 +17,9 @@ data class ProfileDto(
     @SerialName("suspended_reason") val suspendedReason: String? = null,
     @SerialName("suspended_at") val suspendedAt: String? = null,
     @SerialName("last_login_at") val lastLoginAt: String? = null,
+    @SerialName("active_session_id") val activeSessionId: String? = null,
+    @SerialName("active_device_label") val activeDeviceLabel: String? = null,
+    @SerialName("active_session_updated_at") val activeSessionUpdatedAt: String? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = ""
 )
@@ -309,6 +312,9 @@ data class SecurityEventDto(
 )
 
 @Serializable data class OkResponse(val ok: Boolean = true, val error: String? = null)
+@Serializable data class DeviceSessionRequest(val sessionId: String? = null, val deviceLabel: String? = null)
+@Serializable data class DeviceSessionClaimResponse(val ok: Boolean = true, val sessionId: String? = null, val isAdmin: Boolean = false, val enforced: Boolean = false)
+@Serializable data class DeviceSessionCheckResponse(val valid: Boolean = true, val reason: String? = null, val activeDevice: String? = null, val isAdmin: Boolean = false, val enforced: Boolean = false)
 @Serializable data class DocumentAccessResponse(val signedUrl: String, val allowDownload: Boolean = false, val fileType: String = "pdf")
 @Serializable data class ChatMessagesResponse(val messages: List<DirectMessageDto> = emptyList(), val hasMore: Boolean = false, val oldestTimestamp: String? = null)
 @Serializable data class SendMessageRequest(val conversationId: String, val body: String? = null, val attachmentPath: String? = null, val attachmentMime: String? = null)

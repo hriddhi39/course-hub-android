@@ -220,6 +220,7 @@ private fun AmbientLiquidAuraLayer() {
 @Composable
 fun LiquidAmbientBackground(
     modifier: Modifier = Modifier,
+    allowShaderDisplacement: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val glass = LocalGlassColors.current
@@ -234,7 +235,8 @@ fun LiquidAmbientBackground(
             engine = waterEngine,
             enabled = !reducedMotion,
             isAppActive = isInForeground,
-            accentColor = glass.accentPrimary
+            accentColor = glass.accentPrimary,
+            allowShaderDisplacement = allowShaderDisplacement
         )
     } else {
         Modifier

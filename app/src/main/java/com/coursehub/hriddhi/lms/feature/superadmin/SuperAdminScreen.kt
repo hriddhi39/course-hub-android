@@ -228,7 +228,7 @@ fun SuperAdminScreen(
                         label = "Select User",
                         items = state.students,
                         selectedItem = selectedUser,
-                        itemLabel = { "${it.fullName.ifBlank { "User" }} (${it.email})" },
+                        itemLabel = { "${it.fullName.ifBlank { "User" }} • ID:${it.id.take(8).uppercase()} (${it.email})" },
                         onSelect = { selectedUser = it }
                     )
                     GlassDropdownSelector(

@@ -153,6 +153,10 @@ class AdminViewModel @Inject constructor(
                 val liveRes = liveDef.await()
                 inboxDef.await()
 
+                val syncError = studentsRes?.exceptionOrNull()?.message
+                    ?: enrollmentsRes?.exceptionOrNull()?.message
+                    ?: courseBundleRes?.exceptionOrNull()?.message
+
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -163,7 +167,8 @@ class AdminViewModel @Inject constructor(
                         lessons = courseBundleRes?.getOrNull()?.lessons ?: it.lessons,
                         enrollments = enrollmentsRes?.getOrDefault(it.enrollments) ?: it.enrollments,
                         documents = docsRes?.getOrDefault(it.documents) ?: it.documents,
-                        liveActivities = liveRes?.getOrDefault(it.liveActivities) ?: it.liveActivities
+                        liveActivities = liveRes?.getOrDefault(it.liveActivities) ?: it.liveActivities,
+                        error = syncError
                     )
                 }
             }
@@ -966,6 +971,7 @@ fun AdminControlCenterScreen(
     var editingCourse by remember { mutableStateOf<CourseDto?>(null) }
     var courseSearchQuery by remember { mutableStateOf("") }
     var showCourseSearch by remember { mutableStateOf(false) }
+    var studentSearchQuery by remember { mutableStateOf("") }
     var liveFilter by remember { mutableStateOf("All") }
 
     LazyColumn(
@@ -1267,11 +1273,16 @@ fun AdminControlCenterScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                         PrismaticAvatarRing(initials = displayName, size = 40.dp)
                                         Spacer(Modifier.width(10.dp))
+                                        val shortUid = "ID:${act.userId.take(8).uppercase()}"
                                         Column {
                                             Text(displayName, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (displayEmail.isNotBlank()) {
-                                                Text(displayEmail, fontSize = 11.5.sp, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
+                                            Text(
+                                                text = if (displayEmail.isNotBlank()) "$shortUid • $displayEmail" else shortUid,
+                                                fontSize = 11.5.sp,
+                                                color = glass.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     val statusColor = when {
@@ -1364,8 +1375,29 @@ fun AdminControlCenterScreen(
                     }
                 }
                 }
-                items(state.students, key = { it.id }) { st ->
+                item {
+                    GlassTextField(
+                        value = studentSearchQuery,
+                        onValueChange = { studentSearchQuery = it },
+                        label = "Search by Name, Email, or Student ID",
+                        placeholder = "e.g. B9DBD4DE",
+                        leadingIcon = Icons.Rounded.Search
+                    )
+                }
+                val filteredStudents = state.students.filter { st ->
+                    val q = studentSearchQuery.trim()
+                    if (q.isBlank()) true
+                    else {
+                        val shortId = st.id.take(8)
+                        st.fullName.contains(q, ignoreCase = true) ||
+                            st.email.contains(q, ignoreCase = true) ||
+                            shortId.contains(q.removePrefix("ID:").removePrefix("id:"), ignoreCase = true) ||
+                            st.id.contains(q, ignoreCase = true)
+                    }
+                }
+                items(filteredStudents, key = { it.id }) { st ->
                     val suspended = st.status == "suspended"
+                    val studentShortId = "ID:${st.id.take(8).uppercase()}"
                     LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -1373,9 +1405,20 @@ fun AdminControlCenterScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(st.fullName.ifBlank { st.email }, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                                    Text("${st.email} • ${st.activeCoursesCount} courses", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        GlassBadge(studentShortId, glass.accentPrimary)
+                                        Text(
+                                            "${st.activeCoursesCount} courses",
+                                            fontSize = 11.5.sp,
+                                            color = glass.textSecondary
+                                        )
+                                    }
+                                    Text(st.email, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 GlassBadge(
                                     st.status.uppercase(),
@@ -1436,7 +1479,7 @@ fun AdminControlCenterScreen(
                                 label = "Select Student",
                                 items = state.students,
                                 selectedItem = selectedStudent,
-                                itemLabel = { "${it.fullName.ifBlank { "Student" }} (${it.email})" },
+                                itemLabel = { "${it.fullName.ifBlank { "Student" }} • ID:${it.id.take(8).uppercase()} (${it.email})" },
                                 onSelect = { selectedStudent = it }
                             )
                             GlassDropdownSelector(

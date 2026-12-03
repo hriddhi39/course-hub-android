@@ -64,18 +64,21 @@ fun SecureScreenEffect(enabled: Boolean = true) {
 }
 
 object WatermarkFormatter {
+    fun shortUserId(userId: String): String =
+        userId.trim().take(8).uppercase().ifBlank { "USER" }
+
+    /**
+     * Compact, privacy-clean anti-piracy watermark: displays ONLY Name + Short Student ID
+     * (never exposes email address, keeps overlay compact and unobtrusive).
+     */
     fun maskEmailForWatermark(email: String, userId: String, fullName: String = ""): String {
-        val parts = email.split("@")
-        val name = parts.getOrNull(0).orEmpty()
-        val domain = parts.getOrNull(1) ?: "coursehub"
-        val safeName = if (name.length >= 2) {
-            "${name.take(2)}***${name.takeLast(1)}"
+        val shortId = shortUserId(userId)
+        val cleanName = fullName.trim()
+        return if (cleanName.isNotBlank()) {
+            "$cleanName • ID:$shortId"
         } else {
-            "user"
+            "ID:$shortId"
         }
-        val shortId = userId.take(8).uppercase()
-        val prefix = fullName.trim().takeIf { it.isNotBlank() }?.let { "$it • " } ?: ""
-        return "$prefix$safeName@$domain • ID:$shortId"
     }
 }
 
@@ -90,8 +93,8 @@ fun DynamicWatermarkOverlay(
     val watermark = WatermarkFormatter.maskEmailForWatermark(email, userId, fullName)
     val transition = rememberInfiniteTransition(label = "watermarkDrift")
     val driftX by transition.animateFloat(
-        initialValue = -55f,
-        targetValue = 55f,
+        initialValue = -50f,
+        targetValue = 50f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 12000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -99,8 +102,8 @@ fun DynamicWatermarkOverlay(
         label = "wmX"
     )
     val driftY by transition.animateFloat(
-        initialValue = -70f,
-        targetValue = 70f,
+        initialValue = -60f,
+        targetValue = 60f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 15000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -111,16 +114,17 @@ fun DynamicWatermarkOverlay(
     Box(modifier = modifier.fillMaxSize()) {
         Text(
             text = watermark,
-            color = Color.White.copy(alpha = 0.22f),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.12f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.3.sp,
             modifier = Modifier
                 .align(Alignment.Center)
                 .offset {
                     if (reducedMotion) IntOffset.Zero
                     else IntOffset(driftX.roundToInt(), driftY.roundToInt())
                 }
-                .rotate(-20f)
+                .rotate(-16f)
         )
     }
 }

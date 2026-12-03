@@ -7,6 +7,7 @@ import com.coursehub.hriddhi.lms.core.database.CourseDao
 import com.coursehub.hriddhi.lms.core.database.DocumentDao
 import com.coursehub.hriddhi.lms.core.media.YouTubeUtils
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
+import com.coursehub.hriddhi.lms.core.network.toReadableApiMessage
 import java.io.File
 import com.coursehub.hriddhi.lms.data.model.*
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -38,7 +39,57 @@ class AdminRepository @Inject constructor(
     private val documentDao: DocumentDao
 ) {
     suspend fun getStudents(): Result<List<AdminStudentDto>> = runCatching {
-        api.getAdminStudents().students
+        val apiStudents = runCatching { api.getAdminStudents().students }.getOrNull()
+        if (!apiStudents.isNullOrEmpty()) {
+            return@runCatching apiStudents
+        }
+
+        // Direct Supabase fallback so Students & Enrollments never go blank if web API changes
+        coroutineScope {
+            val profilesDef = async {
+                supabase.postgrest["profiles"]
+                    .select { order("created_at", Order.DESCENDING) }
+                    .decodeList<ProfileDto>()
+            }
+            val rolesDef = async {
+                runCatching {
+                    supabase.postgrest["user_roles"]
+                        .select()
+                        .decodeList<UserRoleDto>()
+                }.getOrDefault(emptyList())
+            }
+            val enrollmentsDef = async {
+                runCatching {
+                    supabase.postgrest["enrollments"]
+                        .select()
+                        .decodeList<EnrollmentDto>()
+                }.getOrDefault(emptyList())
+            }
+
+            val profiles = profilesDef.await()
+            val roleMap = rolesDef.await().groupBy({ it.userId }, { it.role })
+            val activeCountMap = enrollmentsDef.await()
+                .filter { it.status == "active" }
+                .groupingBy { it.userId }
+                .eachCount()
+
+            profiles.map { p ->
+                AdminStudentDto(
+                    id = p.id,
+                    fullName = p.fullName,
+                    email = p.email,
+                    phone = p.phone,
+                    status = p.status,
+                    mustChangePassword = p.mustChangePassword,
+                    suspendedReason = p.suspendedReason,
+                    createdAt = p.createdAt,
+                    roles = roleMap[p.id]?.ifEmpty { listOf("student") } ?: listOf("student"),
+                    activeCoursesCount = activeCountMap[p.id] ?: 0
+                )
+            }
+        }
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Could not load students list."), e)
     }
 
     suspend fun createStudent(fullName: String, email: String, tempPassword: String, phone: String?): Result<Unit> =
@@ -53,6 +104,8 @@ class AdminRepository @Inject constructor(
                 )
             )
             Unit
+        }.recoverCatching { e ->
+            throw IllegalStateException(e.toReadableApiMessage("Could not create student account."), e)
         }
 
     suspend fun setStudentSuspended(userId: String, suspend: Boolean, reason: String? = null): Result<Unit> =
@@ -65,6 +118,8 @@ class AdminRepository @Inject constructor(
                 )
             )
             Unit
+        }.recoverCatching { e ->
+            throw IllegalStateException(e.toReadableApiMessage("Could not update account status."), e)
         }
 
     suspend fun resetStudentPassword(userId: String, tempPassword: String): Result<Unit> = runCatching {
@@ -77,16 +132,22 @@ class AdminRepository @Inject constructor(
             )
         )
         Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Could not reset password."), e)
     }
 
     suspend fun terminateUserSessions(userId: String): Result<Unit> = runCatching {
         api.performStudentAction(AdminStudentActionRequest(action = "terminate_sessions", userId = userId))
         Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Could not terminate sessions."), e)
     }
 
     suspend fun deleteStudent(userId: String): Result<Unit> = runCatching {
         api.performStudentAction(AdminStudentActionRequest(action = "delete", userId = userId))
         Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Could not delete student."), e)
     }
 
     suspend fun getCoursesBundle(): Result<AdminCoursesResponse> = runCatching {
@@ -158,6 +219,8 @@ class AdminRepository @Inject constructor(
             val bucket = supabase.storage.from("course-thumbnails")
             bucket.upload(path, bytes) { upsert = true }
             bucket.publicUrl(path)
+        }.recoverCatching { e ->
+            throw IllegalStateException(e.toReadableApiMessage("Thumbnail upload failed."), e)
         }
     }
 
@@ -604,6 +667,8 @@ class AdminRepository @Inject constructor(
     suspend fun saveEnrollment(req: AdminEnrollmentRequest): Result<Unit> = runCatching {
         api.saveEnrollment(req)
         Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Could not update enrollment."), e)
     }
 
     suspend fun getDocuments(): Result<List<DocumentDto>> = runCatching {

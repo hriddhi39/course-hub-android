@@ -93,6 +93,9 @@ class AppRootViewModel @Inject constructor(
         val uid = session.value?.userId ?: return
         viewModelScope.launch {
             presenceRepository.markOnline(uid, isLogin = isInitialLogin)
+            if (!isInitialLogin) {
+                authRepository.verifySingleDeviceSessionNow()
+            }
         }
         studentRepository.syncNow(uid)
     }
@@ -101,6 +104,7 @@ class AppRootViewModel @Inject constructor(
         val uid = session.value?.userId ?: return
         viewModelScope.launch {
             presenceRepository.sendHeartbeat(uid)
+            authRepository.verifySingleDeviceSessionNow()
         }
     }
 
@@ -301,7 +305,8 @@ fun CourseHubAppRoot(
                     navController.navigate("course/$courseId?lessonId=$encodedLesson")
                 }
 
-                LiquidAmbientBackground {
+                val isVideoClassroomRoute = currentRoute?.startsWith("course/") == true
+                LiquidAmbientBackground(allowShaderDisplacement = !isVideoClassroomRoute) {
                     Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             OfflineStatusBanner(isOffline = !isOnline, pendingSyncCount = pendingSync)

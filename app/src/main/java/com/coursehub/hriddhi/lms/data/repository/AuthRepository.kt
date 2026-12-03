@@ -4,11 +4,14 @@ import android.os.Build
 import com.coursehub.hriddhi.lms.core.config.AppConfig
 import com.coursehub.hriddhi.lms.core.database.CourseHubDatabase
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
+import com.coursehub.hriddhi.lms.core.network.NetworkModule
+import com.coursehub.hriddhi.lms.core.network.toReadableApiMessage
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
 import com.coursehub.hriddhi.lms.core.security.SecureStorage
 import com.coursehub.hriddhi.lms.data.model.*
 import com.google.firebase.messaging.FirebaseMessaging
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
@@ -26,6 +29,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import retrofit2.HttpException
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -50,14 +55,41 @@ class AuthRepository @Inject constructor(
     private val _toastEvents = MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 8)
     val toastEvents: SharedFlow<Pair<String, Boolean>> = _toastEvents.asSharedFlow()
 
+    private val _displacedSessionNotice = MutableStateFlow<String?>(null)
+    val displacedSessionNotice: StateFlow<String?> = _displacedSessionNotice.asSharedFlow()
+
     private var realtimeStartedForUser: String? = null
+
+    @Volatile
+    private var isHandlingDisplacement: Boolean = false
 
     private companion object {
         const val KEY_CACHED_SESSION = "cached_user_session_envelope_v2"
+        const val KEY_DEVICE_SESSION_ID = NetworkModule.KEY_DEVICE_SESSION_ID
     }
 
     fun emitToast(message: String, isError: Boolean = false) {
         _toastEvents.tryEmit(message to isError)
+    }
+
+    fun clearDisplacedSessionNotice() {
+        _displacedSessionNotice.value = null
+    }
+
+    private fun currentDeviceLabel(): String {
+        val raw = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})".trim()
+        return raw.ifBlank { "Android App" }.take(96)
+    }
+
+    private fun getLocalDeviceSessionId(): String? =
+        secureStorage.getString(KEY_DEVICE_SESSION_ID)?.trim()?.takeIf { it.isNotBlank() }
+
+    private fun saveLocalDeviceSessionId(sessionId: String) {
+        secureStorage.putString(KEY_DEVICE_SESSION_ID, sessionId)
+    }
+
+    private fun clearLocalDeviceSessionId() {
+        secureStorage.remove(KEY_DEVICE_SESSION_ID)
     }
 
     private fun saveCachedSession(state: UserSessionState) {
@@ -86,11 +118,110 @@ class AuthRepository @Inject constructor(
     }
 
     /**
-     * Persistent session bootstrap:
-     * 1. Restores encrypted local session immediately so user is never randomly logged out.
-     * 2. Properly awaits Supabase Auth storage initialization before reading active session.
-     * 3. Refreshes profile/roles silently in the background; transient network failures NEVER log the user out.
+     * Claims exclusive single-device ownership for non-admin accounts.
+     * 1. Primary: Vercel POST /api/auth/session (updates profiles + revokes old user_sessions atomically).
+     * 2. Fallback: Direct Supabase profiles update so enforcement works even before web deploy.
      */
+    private suspend fun claimSingleDeviceSession(userId: String, state: UserSessionState) {
+        if (state.isAdmin) return
+
+        val candidateId = UUID.randomUUID().toString()
+        saveLocalDeviceSessionId(candidateId)
+        val deviceLabel = currentDeviceLabel()
+
+        val apiResult = runCatching {
+            api.claimDeviceSession(
+                DeviceSessionRequest(
+                    sessionId = candidateId,
+                    deviceLabel = deviceLabel
+                )
+            )
+        }.getOrNull()
+
+        if (apiResult != null && apiResult.ok) {
+            val canonicalId = apiResult.sessionId?.takeIf { it.length >= 16 } ?: candidateId
+            saveLocalDeviceSessionId(canonicalId)
+            return
+        }
+
+        // Direct Supabase fallback if web /api/auth/session is not deployed yet
+        runCatching {
+            supabase.postgrest["profiles"].update({
+                set("active_session_id", candidateId)
+                set("active_device_label", deviceLabel)
+            }) {
+                filter { eq("id", userId) }
+            }
+        }
+    }
+
+    /**
+     * Verifies the loaded profile's active_session_id still belongs to this device.
+     * Admins are exempt so they can operate Web + Android simultaneously.
+     */
+    private suspend fun enforceSingleDevicePolicy(state: UserSessionState): Boolean {
+        if (state.isAdmin) return true
+
+        val remoteSessionId = state.profile.activeSessionId?.trim()?.takeIf { it.isNotBlank() }
+        val localSessionId = getLocalDeviceSessionId()
+
+        // First-time rollout: neither DB nor device has a session ID yet -> claim this device cleanly
+        if (remoteSessionId == null && localSessionId == null) {
+            claimSingleDeviceSession(state.userId, state)
+            return true
+        }
+
+        // Remote session exists and does NOT match this device -> immediate local kick-out
+        if (remoteSessionId != null && (localSessionId == null || localSessionId != remoteSessionId)) {
+            handleSessionDisplaced(state.profile.activeDeviceLabel)
+            return false
+        }
+
+        return true
+    }
+
+    private suspend fun handleSessionDisplaced(otherDeviceLabel: String?) {
+        if (isHandlingDisplacement) return
+        isHandlingDisplacement = true
+        try {
+            val devicePart = otherDeviceLabel?.trim()?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            val notice = "You were signed out because your account was signed in on another device$devicePart. Only 1 active device is allowed at a time."
+            _displacedSessionNotice.value = notice
+            emitToast("Signed out: active login detected on another device", isError = true)
+            // MUST use localOnly = true so the NEW device's refresh token is never revoked
+            signOutInternal(localOnly = true, keepDisplacedNotice = true)
+        } finally {
+            isHandlingDisplacement = false
+        }
+    }
+
+    /**
+     * Backup verification invoked on app foreground (ON_RESUME) and periodic heartbeat.
+     * Guarantees enforcement even if Realtime WebSocket paused in Android Doze mode.
+     */
+    suspend fun verifySingleDeviceSessionNow() {
+        val current = _sessionState.value ?: return
+        if (current.isAdmin) return
+
+        val apiCheck = runCatching { api.checkDeviceSession() }
+        apiCheck.onSuccess { res ->
+            if (!res.valid && res.reason == "SESSION_DISPLACED") {
+                handleSessionDisplaced(res.activeDevice)
+                return
+            }
+        }.onFailure { err ->
+            if (err is HttpException && err.code() == 401) {
+                val body = runCatching { err.response()?.errorBody()?.string() }.getOrNull().orEmpty()
+                if (body.contains("SESSION_DISPLACED", ignoreCase = true)) {
+                    handleSessionDisplaced(null)
+                    return
+                }
+            }
+        }
+
+        runCatching { refreshSessionProfile(current.userId) }
+    }
+
     suspend fun bootstrapSession() {
         _isInitializing.value = true
         try {
@@ -99,13 +230,11 @@ class AuthRepository @Inject constructor(
                 return
             }
 
-            // 1. Restore cached session immediately if present
             val cached = loadCachedSession()
             if (cached != null) {
                 _sessionState.value = cached
             }
 
-            // 2. Wait for Supabase Auth plugin to finish loading encrypted token from Keystore
             runCatching { supabase.auth.awaitInitialization() }
 
             val activeSession = supabase.auth.currentSessionOrNull()
@@ -114,12 +243,10 @@ class AuthRepository @Inject constructor(
                 ?: cached?.userId
 
             if (userId != null) {
-                // Attempt background refresh without clearing session on transient error
                 val refreshed = runCatching { refreshSessionProfile(userId) }.getOrNull()
                 if (refreshed == null && _sessionState.value == null) {
-                    // Only if we have neither cached nor network profile
                     _sessionState.value = null
-                } else {
+                } else if (_sessionState.value != null) {
                     syncCurrentFcmToken()
                     startRealtimeSecurityWatchers(userId)
                 }
@@ -127,7 +254,6 @@ class AuthRepository @Inject constructor(
                 _sessionState.value = null
             }
         } catch (_: Exception) {
-            // Preserve cached session if available instead of forcing logout
             if (_sessionState.value == null) {
                 _sessionState.value = loadCachedSession()
             }
@@ -140,6 +266,7 @@ class AuthRepository @Inject constructor(
         require(AppConfig.isSupabaseConfigured) {
             "Supabase URL and Anon Key are not configured."
         }
+        clearDisplacedSessionNotice()
         supabase.auth.signInWith(Email) {
             this.email = email.trim().lowercase()
             this.password = password
@@ -147,17 +274,26 @@ class AuthRepository @Inject constructor(
         val uid = supabase.auth.currentUserOrNull()?.id
             ?: supabase.auth.currentSessionOrNull()?.user?.id
             ?: error("Authentication succeeded but user session was unavailable.")
-        val state = refreshSessionProfile(uid)
+
+        val initialState = refreshSessionProfile(uid, enforceSingleDevice = false)
             ?: error("Account profile could not be loaded.")
+
+        claimSingleDeviceSession(uid, initialState)
+        val syncedState = runCatching { refreshSessionProfile(uid, enforceSingleDevice = false) }.getOrNull()
+            ?: initialState
+
         syncCurrentFcmToken()
         startRealtimeSecurityWatchers(uid)
-        state
+        syncedState
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Sign in failed. Please check your credentials."), e)
     }
 
     suspend fun signUp(fullName: String, email: String, password: String): Result<UserSessionState?> = runCatching {
         require(AppConfig.isSupabaseConfigured) {
             "Supabase URL and Anon Key are not configured."
         }
+        clearDisplacedSessionNotice()
         supabase.auth.signUpWith(Email) {
             this.email = email.trim().lowercase()
             this.password = password
@@ -167,21 +303,26 @@ class AuthRepository @Inject constructor(
         }
         val uid = supabase.auth.currentUserOrNull()?.id
         if (uid != null) {
-            val state = refreshSessionProfile(uid)
+            val state = refreshSessionProfile(uid, enforceSingleDevice = false)
             if (state != null) {
+                claimSingleDeviceSession(uid, state)
                 syncCurrentFcmToken()
                 startRealtimeSecurityWatchers(uid)
             }
             state
         } else {
-            null // Email confirmation required
+            null
         }
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Registration failed."), e)
     }
 
     suspend fun sendPasswordResetEmail(email: String): Result<Unit> = runCatching {
         require(email.isNotBlank() && email.contains("@")) { "Enter a valid email address." }
         supabase.auth.resetPasswordForEmail(email.trim().lowercase())
         Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Could not send password reset email."), e)
     }
 
     suspend fun updatePasswordAndClearFlag(newPassword: String): Result<Unit> = runCatching {
@@ -195,6 +336,8 @@ class AuthRepository @Inject constructor(
         }
         refreshSessionProfile(uid)
         Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Failed to update password."), e)
     }
 
     suspend fun updateProfileDetails(fullName: String, phone: String?, bio: String?): Result<Unit> = runCatching {
@@ -208,9 +351,14 @@ class AuthRepository @Inject constructor(
         }
         refreshSessionProfile(uid)
         Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Failed to update profile."), e)
     }
 
-    suspend fun refreshSessionProfile(userId: String): UserSessionState? {
+    suspend fun refreshSessionProfile(
+        userId: String,
+        enforceSingleDevice: Boolean = true
+    ): UserSessionState? {
         val profile = supabase.postgrest["profiles"]
             .select { filter { eq("id", userId) } }
             .decodeSingleOrNull<ProfileDto>() ?: return _sessionState.value
@@ -235,6 +383,11 @@ class AuthRepository @Inject constructor(
             roles = rolesList,
             settings = settings
         )
+
+        if (enforceSingleDevice && !enforceSingleDevicePolicy(state)) {
+            return null
+        }
+
         _sessionState.value = state
         saveCachedSession(state)
         return state
@@ -249,7 +402,7 @@ class AuthRepository @Inject constructor(
                 DeviceTokenRequest(
                     token = token,
                     platform = "android",
-                    deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}",
+                    deviceLabel = currentDeviceLabel(),
                     appVersion = AppConfig.versionName
                 )
             )
@@ -266,15 +419,29 @@ class AuthRepository @Inject constructor(
     }
 
     suspend fun signOut() {
+        signOutInternal(localOnly = true, keepDisplacedNotice = false)
+    }
+
+    private suspend fun signOutInternal(localOnly: Boolean, keepDisplacedNotice: Boolean) {
         val lastToken = preferences.state.first().lastKnownFcmToken
         if (lastToken.isNotBlank()) {
             runCatching { api.removeDeviceToken(DeviceTokenRequest(token = lastToken)) }
         }
-        runCatching { supabase.auth.signOut() }
+        runCatching {
+            if (localOnly) {
+                supabase.auth.signOut(SignOutScope.LOCAL)
+            } else {
+                supabase.auth.signOut()
+            }
+        }
         studentRepository.stopRealtimeCatalogSync()
         runCatching { supabase.realtime.removeAllChannels() }
         realtimeStartedForUser = null
+        clearLocalDeviceSessionId()
         secureStorage.remove(KEY_CACHED_SESSION)
+        if (!keepDisplacedNotice) {
+            clearDisplacedSessionNotice()
+        }
         db.courseDao().clearCourses()
         db.courseDao().clearLessons()
         db.bookmarkDao().clearBookmarks()
@@ -303,12 +470,48 @@ class AuthRepository @Inject constructor(
                 val notificationInserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                     table = "notifications"
                 }
+                val sessionRevocations = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+                    table = "user_sessions"
+                }
 
                 channel.subscribe()
 
                 launch {
-                    profileUpdates.collect {
-                        runCatching { refreshSessionProfile(userId) }
+                    profileUpdates.collect { action ->
+                        val rec = action.record
+                        val updatedId = rec["id"]?.toString()?.trim('"')
+                        if (updatedId == null || updatedId == userId) {
+                            val nextSessionId = rec["active_session_id"]?.toString()?.trim('"')
+                                ?.takeIf { it.isNotBlank() && it != "null" }
+                            val nextDevice = rec["active_device_label"]?.toString()?.trim('"')
+                                ?.takeIf { it.isNotBlank() && it != "null" }
+                            val localId = getLocalDeviceSessionId()
+                            val currentSession = _sessionState.value
+
+                            if (
+                                currentSession != null &&
+                                !currentSession.isAdmin &&
+                                nextSessionId != null &&
+                                (localId == null || nextSessionId != localId)
+                            ) {
+                                handleSessionDisplaced(nextDevice)
+                            } else {
+                                runCatching { refreshSessionProfile(userId) }
+                            }
+                        }
+                    }
+                }
+                launch {
+                    sessionRevocations.collect { action ->
+                        val rec = action.record
+                        val targetUid = rec["user_id"]?.toString()?.trim('"')
+                        val isRevoked = rec["is_revoked"]?.toString()?.trim('"')?.equals("true", ignoreCase = true) == true
+                        val currentSession = _sessionState.value
+                        if (targetUid == userId && isRevoked && currentSession != null && !currentSession.isAdmin) {
+                            _displacedSessionNotice.value = "Your session was terminated by an administrator. Please sign in again."
+                            emitToast("Session terminated by administrator", isError = true)
+                            signOutInternal(localOnly = true, keepDisplacedNotice = true)
+                        }
                     }
                 }
                 launch {
