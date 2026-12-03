@@ -86,26 +86,6 @@ CREATE POLICY "Admins can upload course documents"
         )
     );
 
-DROP POLICY IF EXISTS "Admins can update course documents" ON storage.objects;
-CREATE POLICY "Admins can update course documents"
-    ON storage.objects FOR UPDATE TO authenticated
-    USING (
-        bucket_id = 'course-documents'
-        AND EXISTS (
-            SELECT 1 FROM public.user_roles ur
-            WHERE ur.user_id = auth.uid()
-              AND ur.role IN ('super_admin', 'admin', 'course_manager', 'moderator', 'support_staff')
-        )
-    )
-    WITH CHECK (
-        bucket_id = 'course-documents'
-        AND EXISTS (
-            SELECT 1 FROM public.user_roles ur
-            WHERE ur.user_id = auth.uid()
-              AND ur.role IN ('super_admin', 'admin', 'course_manager', 'moderator', 'support_staff')
-        )
-    );
-
 DROP POLICY IF EXISTS "Admins can update/delete course documents" ON storage.objects;
 CREATE POLICY "Admins can update/delete course documents"
     ON storage.objects FOR DELETE TO authenticated

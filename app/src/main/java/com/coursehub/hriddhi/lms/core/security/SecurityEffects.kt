@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,7 @@ fun Context.findActivity(): Activity? {
 @Composable
 fun SecureScreenEffect(enabled: Boolean = true) {
     val context = LocalContext.current
-    androidx.compose.runtime.SideEffect {
+    SideEffect {
         val window = context.findActivity()?.window
         if (enabled) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -67,34 +68,35 @@ object WatermarkFormatter {
     fun shortUserId(userId: String): String =
         userId.trim().take(8).uppercase().ifBlank { "USER" }
 
-    /**
-     * Compact, privacy-clean anti-piracy watermark: displays ONLY Name + Short Student ID
-     * (never exposes email address, keeps overlay compact and unobtrusive).
-     */
-    fun maskEmailForWatermark(email: String, userId: String, fullName: String = ""): String {
+    fun formatIdentityWatermark(userId: String, fullName: String = ""): String {
         val shortId = shortUserId(userId)
         val cleanName = fullName.trim()
-        return if (cleanName.isNotBlank()) {
-            "$cleanName • ID:$shortId"
-        } else {
-            "ID:$shortId"
-        }
+        return if (cleanName.isNotBlank()) "$cleanName • ID:$shortId" else "ID:$shortId"
     }
+
+    fun maskEmailForWatermark(
+        email: String = "",
+        userId: String,
+        fullName: String = ""
+    ): String = formatIdentityWatermark(userId = userId, fullName = fullName)
 }
 
 @Composable
 fun DynamicWatermarkOverlay(
-    email: String,
+    email: String = "",
     userId: String,
     fullName: String = "",
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val watermark = WatermarkFormatter.maskEmailForWatermark(email, userId, fullName)
+    val watermark = WatermarkFormatter.formatIdentityWatermark(
+        userId = userId,
+        fullName = fullName
+    )
     val transition = rememberInfiniteTransition(label = "watermarkDrift")
     val driftX by transition.animateFloat(
-        initialValue = -50f,
-        targetValue = 50f,
+        initialValue = -52f,
+        targetValue = 52f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 12000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -102,8 +104,8 @@ fun DynamicWatermarkOverlay(
         label = "wmX"
     )
     val driftY by transition.animateFloat(
-        initialValue = -60f,
-        targetValue = 60f,
+        initialValue = -64f,
+        targetValue = 64f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 15000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -117,14 +119,13 @@ fun DynamicWatermarkOverlay(
             color = Color.White.copy(alpha = 0.12f),
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
-            letterSpacing = 0.3.sp,
             modifier = Modifier
                 .align(Alignment.Center)
                 .offset {
                     if (reducedMotion) IntOffset.Zero
                     else IntOffset(driftX.roundToInt(), driftY.roundToInt())
                 }
-                .rotate(-16f)
+                .rotate(-18f)
         )
     }
 }

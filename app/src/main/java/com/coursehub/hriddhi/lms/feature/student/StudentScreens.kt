@@ -3,6 +3,11 @@ package com.coursehub.hriddhi.lms.feature.student
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -179,13 +184,8 @@ class StudentViewModel @Inject constructor(
         if (content.isBlank()) return
         viewModelScope.launch {
             studentRepository.saveNote(courseId, lessonId, content, timestampSeconds)
-                .onSuccess {
-                    authRepository.emitToast("Note saved at ${YouTubeUtils.formatDuration(timestampSeconds)}")
-                    loadNotes(lessonId)
-                }
-                .onFailure {
-                    authRepository.emitToast(it.message ?: "Could not save note.", isError = true)
-                }
+            authRepository.emitToast("Note saved at ${YouTubeUtils.formatDuration(timestampSeconds)}")
+            loadNotes(lessonId)
         }
     }
 }
@@ -1007,9 +1007,8 @@ fun CourseDetailAndClassroomScreen(
     }
 
     val subjectGroups = remember(chapterFolders) {
-        chapterFolders.mapNotNull { folder -> folder.subjectId?.takeIf { it.isNotBlank() }?.let { it to folder } }
-            .groupBy({ it.first }, { it.second })
-            .map { (sid, chaps) ->
+        val withSubject = chapterFolders.filter { !it.subjectId.isNullOrBlank() }
+        withSubject.groupBy { it.subjectId!! }.map { (sid, chaps) ->
             val firstLesson = chaps.firstOrNull()?.lessons?.firstOrNull()
             StudentSubjectGroup(
                 subjectId = sid,
@@ -1021,8 +1020,8 @@ fun CourseDetailAndClassroomScreen(
         }.sortedBy { it.sortOrder }
     }
 
-    val isMultiSubject = remember(subjectGroups.size) {
-        subjectGroups.isNotEmpty()
+    val isMultiSubject = remember(course?.structureType, subjectGroups.size) {
+        course?.structureType == "multi_subject" && subjectGroups.isNotEmpty() || subjectGroups.isNotEmpty()
     }
 
     val activeSubjectGroup = remember(subjectGroups, selectedSubjectId) {
@@ -1059,9 +1058,7 @@ fun CourseDetailAndClassroomScreen(
     val canPlayFallback = !canPlayActiveLesson && hasAccess && descriptionFallbackYtId != null
 
     fun openExternalSlideUrl(url: String) {
-        val trimmed = url.trim()
-        if (trimmed.isBlank()) return
-        val safeUrl = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "https://$trimmed"
+        val safeUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
         }
@@ -1448,7 +1445,7 @@ fun CourseDetailAndClassroomScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(itemBg)
-                                        .waterDropletRipple(enabled = unlocked)
+                                        
                                         .border(1.dp, itemBorder, RoundedCornerShape(18.dp))
                                         .clickable(enabled = unlocked) {
                                             triggerHaptic(HapticFeedbackType.TextHandleMove)
@@ -1550,7 +1547,7 @@ fun CourseDetailAndClassroomScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(glass.elevatedSurface.copy(alpha = 0.48f))
-                                            .waterDropletRipple(enabled = true)
+                                            
                                             .border(1.dp, glass.glassBorder, RoundedCornerShape(16.dp))
                                             .clickable {
                                                 triggerHaptic(HapticFeedbackType.TextHandleMove)
@@ -1745,9 +1742,8 @@ fun CourseDetailAndClassroomScreen(
         }
     }
 
-    val certSession = session
-    if (showCertificateDialog && course != null && certSession != null) {
-        val certCode = "CH-${course.id.take(4).uppercase()}-${certSession.userId.take(6).uppercase()}"
+    if (showCertificateDialog && course != null && session != null) {
+        val certCode = "CH-${course.id.take(4).uppercase()}-${session!!.userId.take(6).uppercase()}"
         AlertDialog(
             onDismissRequest = { showCertificateDialog = false },
             title = { Text("Certificate of Completion") },
@@ -1756,7 +1752,7 @@ fun CourseDetailAndClassroomScreen(
                     GlassBadge("Verified • $certCode", CourseHubPalette.AuroraLime)
                     Text("Awarded to:", style = MaterialTheme.typography.labelMedium)
                     Text(
-                        certSession.profile.fullName.ifBlank { certSession.profile.email },
+                        session!!.profile.fullName.ifBlank { session!!.profile.email },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )

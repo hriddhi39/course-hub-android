@@ -89,8 +89,6 @@ class WaterRippleEngine(
     var depressionAmount by mutableFloatStateOf(0f)
         private set
 
-    var simulationTimeSec by mutableFloatStateOf(0f)
-        private set
     var frameCounter by mutableIntStateOf(0)
         private set
     var hasActiveSimulation by mutableStateOf(false)
@@ -270,7 +268,6 @@ class WaterRippleEngine(
     fun step(dtSec: Float): Boolean {
         val clampedDt = dtSec.coerceIn(0.001f, 0.05f)
         qualityManager.recordActiveFrameDeltaMs(dtSec * 1000f)
-        simulationTimeSec += clampedDt
 
         val targetDep = when {
             isFingerPressed && isDraggingWake -> 0.56f
@@ -744,7 +741,7 @@ fun Modifier.waterSurfaceViewport(
                 if (engine.depressionAmount > 0.01f) {
                     val depR = cfg.depressionRadiusPx * (0.85f + 0.15f * engine.depressionAmount)
                     val depA = engine.depressionAmount * cfg.depressionStrength
-                    if (depR > 1f) drawCircle(
+                    drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
                                 Color.Black.copy(alpha = (0.24f * depA).coerceIn(0f, 0.26f)),

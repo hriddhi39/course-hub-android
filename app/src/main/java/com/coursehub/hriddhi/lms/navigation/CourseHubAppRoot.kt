@@ -2,8 +2,10 @@ package com.coursehub.hriddhi.lms.navigation
 
 import android.net.Uri
 import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
 import kotlin.math.absoluteValue
@@ -218,16 +220,15 @@ fun CourseHubAppRoot(
         // All students & unauthenticated screens are permanently protected against screenshots & screen recording.
         SecureScreenEffect(enabled = session?.isAdmin != true)
 
-        val currentSession = session
         when {
-            initializing && currentSession == null -> {
+            initializing && session == null -> {
                 LiquidAmbientBackground {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = LocalGlassColors.current.accentPrimary)
                     }
                 }
             }
-            currentSession == null -> {
+            session == null -> {
                 var showRegister by remember { mutableStateOf(false) }
                 if (showRegister) {
                     RegisterScreen(onNavigateLogin = { showRegister = false })
@@ -235,23 +236,23 @@ fun CourseHubAppRoot(
                     LoginScreen(onNavigateRegister = { showRegister = true })
                 }
             }
-            currentSession.isSuspended -> {
+            session!!.isSuspended -> {
                 SuspendedAccountScreen(
-                    reason = currentSession.profile.suspendedReason,
+                    reason = session!!.profile.suspendedReason,
                     onSignOut = rootViewModel::signOut
                 )
             }
-            currentSession.requiresPasswordChange -> {
+            session!!.requiresPasswordChange -> {
                 ForcePasswordChangeScreen()
             }
-            currentSession.isInMaintenance -> {
+            session!!.isInMaintenance -> {
                 MaintenanceScreen(
-                    message = currentSession.settings.maintenanceMessage,
+                    message = session!!.settings.maintenanceMessage,
                     onSignOut = rootViewModel::signOut
                 )
             }
             else -> {
-                val activeSession = currentSession
+                val activeSession = session!!
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route

@@ -80,7 +80,6 @@ class DocumentsViewModel @Inject constructor(
     fun openDocument(docId: String, saveOffline: Boolean = false) {
         viewModelScope.launch {
             _isLoadingDoc.value = true
-            _openedFile.value = null
             _statusMessage.value = null
             _docxParagraphs.value = emptyList()
             documentRepository.fetchDocumentForViewing(docId, saveOffline)
@@ -230,16 +229,11 @@ fun ProtectedDocumentViewerScreen(
     var pages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
 
     LaunchedEffect(docId) {
-        pages = emptyList()
         viewModel.openDocument(docId, saveOffline = false)
     }
 
     LaunchedEffect(file) {
-        val current = file
-        if (current == null) {
-            pages = emptyList()
-            return@LaunchedEffect
-        }
+        val current = file ?: return@LaunchedEffect
         if (current.extension.equals("pdf", ignoreCase = true)) {
             pages = withContext(Dispatchers.IO) {
                 renderPdfPages(current, maxPages = 40)
@@ -248,10 +242,7 @@ fun ProtectedDocumentViewerScreen(
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            pages = emptyList()
-            viewModel.clearOpenedFile()
-        }
+        onDispose { viewModel.clearOpenedFile() }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -260,6 +251,7 @@ fun ProtectedDocumentViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 IconButton(onClick = onBack) {
@@ -348,8 +340,8 @@ private fun renderPdfPages(file: File, maxPages: Int): List<Bitmap> = runCatchin
             val count = minOf(renderer.pageCount, maxPages)
             for (i in 0 until count) {
                 renderer.openPage(i).use { page ->
-                    val width = (page.width * 2).coerceIn(1, 1440)
-                    val height = (page.height * (width.toFloat() / page.width.coerceAtLeast(1))).toInt().coerceAtLeast(1)
+                    val width = (page.width * 2).coerceAtMost(1440)
+                    val height = (page.height * (width.toFloat() / page.width.coerceAtLeast(1))).toInt()
                     val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     bmp.eraseColor(android.graphics.Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

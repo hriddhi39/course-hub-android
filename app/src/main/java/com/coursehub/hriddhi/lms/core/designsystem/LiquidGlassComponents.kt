@@ -78,28 +78,16 @@ import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.sin
 
-/**
- * Legacy no-op hook retained for binary/call-site compatibility.
- * Realistic water ripple physics are handled centrally by WaterRippleEngine
- * inside LiquidAmbientBackground exclusively when GlassUiStyle.WATER_RIPPLE is active.
- */
-fun Modifier.waterDropletRipple(
-    enabled: Boolean = true,
-    rippleTint: Color? = null
-): Modifier = this
-
 @Composable
 private fun AmbientLiquidAuraLayer() {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
     val reducedMotion = LocalReducedMotion.current
-    val isInForeground = LocalAppInForeground.current
-    val animate = !reducedMotion && isInForeground
 
     val driftState: State<Float>
     val pulseState: State<Float>
 
-    if (!animate) {
+    if (reducedMotion) {
         driftState = remember { mutableFloatStateOf(0.35f) }
         pulseState = remember { mutableFloatStateOf(1f) }
     } else {
@@ -132,7 +120,6 @@ private fun AmbientLiquidAuraLayer() {
                 val p = pulseState.value
                 val w = size.width
                 val h = size.height
-                if (w <= 1f || h <= 1f) return@drawBehind
 
                 if (uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR) {
                     // Subtle Obsidian architectural grid lines (WWDC Liquid Clear + Obsidian Dark Glass)
@@ -505,6 +492,22 @@ fun LiquidGlassCard(
 }
 
 @Composable
+fun LiquidGlassPanel(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 26.dp,
+    contentPadding: PaddingValues = PaddingValues(18.dp),
+    content: @Composable BoxScope.() -> Unit
+) {
+    LiquidGlassCard(
+        modifier = modifier,
+        cornerRadius = cornerRadius,
+        contentPadding = contentPadding,
+        onClick = null,
+        content = content
+    )
+}
+
+@Composable
 fun LiquidDropletSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -568,7 +571,6 @@ fun LiquidDropletSwitch(
         ) {
             val w = size.width
             val h = size.height
-            if (w <= 1f || h <= 1f) return@Canvas
             val cornerR = h / 2f
             val alphaMult = if (enabled) 1f else 0.45f
 
@@ -604,7 +606,6 @@ fun LiquidDropletSwitch(
 
             val thumbLeft = centerX - rx
             val thumbTop = centerY - ry
-            val safeThumbRadius = (rx * 1.4f).coerceAtLeast(1f)
             val thumbBrush = Brush.radialGradient(
                 colors = if (checked) {
                     listOf(Color.White, Color(0xFFE0F7FF), glass.accentPrimary.copy(alpha = 0.85f))
@@ -612,7 +613,7 @@ fun LiquidDropletSwitch(
                     listOf(Color.White, Color(0xFFDDE7F7), Color(0xFF94A3B8))
                 },
                 center = Offset(centerX - rx * 0.28f, centerY - ry * 0.30f),
-                radius = safeThumbRadius
+                radius = rx * 1.4f
             )
             drawRoundRect(
                 brush = thumbBrush,
@@ -637,6 +638,7 @@ fun AnimatedRefreshButton(
     onClick: () -> Unit,
     tint: Color = LocalGlassColors.current.accentPrimary
 ) {
+    val triggerHaptic = rememberSafeHaptic()
     val rotation = remember { Animatable(0f) }
     var tapCount by remember { mutableIntStateOf(0) }
 
@@ -743,7 +745,6 @@ fun LiquidGlassIconButton(
             }
             .clip(CircleShape)
             .drawBehind {
-                if (this.size.minDimension <= 1f) return@drawBehind
                 drawCircle(
                     brush = Brush.verticalGradient(
                         listOf(
@@ -1801,7 +1802,6 @@ fun GlassFloatingNavBar(
                 .padding(horizontal = 6.dp, vertical = 7.dp)
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
-                if (size.width <= 1f || size.height <= 1f) return@Canvas
                 val slotW = size.width / count.toFloat()
                 val frac = effectivePos - floor(effectivePos)
                 val liquidStretch = if (reducedMotion) 0f else sin(frac * PI.toFloat()).coerceAtLeast(0f)

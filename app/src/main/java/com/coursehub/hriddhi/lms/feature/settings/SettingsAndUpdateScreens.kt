@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -35,24 +33,18 @@ import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
 import com.coursehub.hriddhi.lms.core.updater.*
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.DocumentRepository
-import com.coursehub.hriddhi.lms.data.repository.PresenceRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val documentRepository: DocumentRepository,
-    private val presenceRepository: PresenceRepository,
     private val preferences: UserPreferences,
     val updateManager: AppUpdateManager
 ) : ViewModel() {
-
-    private var downloadJob: Job? = null
 
     val session = authRepository.sessionState
     val prefs: StateFlow<AppPreferencesState> = preferences.state
@@ -84,7 +76,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val bytes = documentRepository.getCacheSizeBytes()
             val mb = bytes / (1024.0 * 1024.0)
-            _cacheSizeMb.value = String.format(Locale.US, "%.2f MB", mb)
+            _cacheSizeMb.value = String.format("%.2f MB", mb)
         }
     }
 
@@ -151,8 +143,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun startUpdateDownload(update: AppUpdateInfo) {
-        if (downloadJob?.isActive == true) return
-        downloadJob = viewModelScope.launch {
+        viewModelScope.launch {
             updateManager.downloadAndVerifyApk(update).collect { st ->
                 _downloadState.value = st
             }
@@ -161,17 +152,12 @@ class SettingsViewModel @Inject constructor(
 
     fun dismissOptionalUpdate() {
         if (_availableUpdate.value?.isMandatory != true) {
-            downloadJob?.cancel()
-            downloadJob = null
             _availableUpdate.value = null
             _downloadState.value = null
         }
     }
 
-    fun signOut() = viewModelScope.launch {
-        session.value?.userId?.let { presenceRepository.markOffline(it) }
-        authRepository.signOut()
-    }
+    fun signOut() = viewModelScope.launch { authRepository.signOut() }
 }
 
 @Composable
@@ -189,9 +175,9 @@ fun SettingsScreen(
     val triggerHaptic = rememberSafeHaptic()
     val profile = session?.profile
 
-    var fullName by remember(profile?.id, profile?.fullName) { mutableStateOf(profile?.fullName.orEmpty()) }
-    var phone by remember(profile?.id, profile?.phone) { mutableStateOf(profile?.phone.orEmpty()) }
-    var bio by remember(profile?.id, profile?.bio) { mutableStateOf(profile?.bio.orEmpty()) }
+    var fullName by remember(profile) { mutableStateOf(profile?.fullName.orEmpty()) }
+    var phone by remember(profile) { mutableStateOf(profile?.phone.orEmpty()) }
+    var bio by remember(profile) { mutableStateOf(profile?.bio.orEmpty()) }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
@@ -474,10 +460,7 @@ fun AppUpdateDialog(
             }
         },
         text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState())
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 update.mandatoryReason?.let { Text(it, color = CourseHubPalette.AuroraAmber) }
                 Text(update.releaseNotes, style = MaterialTheme.typography.bodyMedium)
 
@@ -507,12 +490,10 @@ fun AppUpdateDialog(
             when (val st = downloadState) {
                 is UpdateDownloadState.ReadyToInstall -> {
                     Button(onClick = {
-                        runCatching {
-                            if (!updateManager.canInstallPackages()) {
-                                context.startActivity(updateManager.createInstallPermissionIntent())
-                            } else {
-                                context.startActivity(updateManager.createInstallApkIntent(st.apkFile))
-                            }
+                        if (!updateManager.canInstallPackages()) {
+                            context.startActivity(updateManager.createInstallPermissionIntent())
+                        } else {
+                            context.startActivity(updateManager.createInstallApkIntent(st.apkFile))
                         }
                     }) { Text("Install Update") }
                 }

@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -56,7 +55,6 @@ data class WaterRippleConfig(
     val wakeDurationSeconds: Float,
     val maxWakeSegments: Int,
     val wakeStepDistancePx: Float,
-    val renderResolutionScale: Float,
     val enableShaderDisplacement: Boolean,
     val enableAmbientCaustics: Boolean
 ) {
@@ -88,7 +86,6 @@ data class WaterRippleConfig(
                     wakeDurationSeconds = 0.54f,
                     maxWakeSegments = 5,
                     wakeStepDistancePx = 15f * d,
-                    renderResolutionScale = 1.0f,
                     enableShaderDisplacement = supportsRuntimeShader,
                     enableAmbientCaustics = true
                 )
@@ -112,7 +109,6 @@ data class WaterRippleConfig(
                     wakeDurationSeconds = 0.48f,
                     maxWakeSegments = 4,
                     wakeStepDistancePx = 17f * d,
-                    renderResolutionScale = 0.85f,
                     enableShaderDisplacement = supportsRuntimeShader,
                     enableAmbientCaustics = true
                 )
@@ -136,7 +132,6 @@ data class WaterRippleConfig(
                     wakeDurationSeconds = 0.42f,
                     maxWakeSegments = 3,
                     wakeStepDistancePx = 20f * d,
-                    renderResolutionScale = 0.65f,
                     enableShaderDisplacement = false,
                     enableAmbientCaustics = false
                 )
@@ -251,8 +246,9 @@ fun rememberPerformanceQualityManager(
             density = density
         )
     }
-    LaunchedEffect(manager, userPreset) {
+    remember(userPreset) {
         manager.updateUserPreset(userPreset)
+        true
     }
     return manager
 }

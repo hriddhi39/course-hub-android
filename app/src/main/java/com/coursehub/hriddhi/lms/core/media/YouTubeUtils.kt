@@ -1,7 +1,6 @@
 package com.coursehub.hriddhi.lms.core.media
 
 import java.net.URI
-import java.util.Locale
 
 object YouTubeUtils {
     private val YT_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
@@ -49,9 +48,9 @@ object YouTubeUtils {
         val mins = (seconds % 3600) / 60
         val secs = seconds % 60
         return if (hrs > 0) {
-            String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+            String.format("%d:%02d:%02d", hrs, mins, secs)
         } else {
-            String.format(Locale.US, "%d:%02d", mins, secs)
+            String.format("%d:%02d", mins, secs)
         }
     }
 }

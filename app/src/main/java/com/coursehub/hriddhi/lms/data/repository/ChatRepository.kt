@@ -5,7 +5,6 @@ import android.net.Uri
 import com.coursehub.hriddhi.lms.core.database.*
 import com.coursehub.hriddhi.lms.core.network.ConnectivityMonitor
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
-import com.coursehub.hriddhi.lms.core.network.toReadableApiMessage
 import com.coursehub.hriddhi.lms.core.sync.OfflineSyncWorker
 import com.coursehub.hriddhi.lms.data.model.*
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -20,7 +19,6 @@ import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -30,7 +28,6 @@ import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
@@ -65,18 +62,7 @@ class ChatRepository @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var subscribedConversationId: String? = null
-    private var conversationJob: Job? = null
     private var adminInboxSubscribed = false
-    private var adminInboxJob: Job? = null
-
-    fun stopRealtimeSubscriptions() {
-        conversationJob?.cancel()
-        conversationJob = null
-        subscribedConversationId = null
-        adminInboxJob?.cancel()
-        adminInboxJob = null
-        adminInboxSubscribed = false
-    }
 
     fun observeConversations(): Flow<List<CachedConversationEntity>> = chatDao.observeConversations()
     fun observeMessages(conversationId: String): Flow<List<CachedMessageEntity>> = chatDao.observeMessages(conversationId)
@@ -106,8 +92,6 @@ class ChatRepository @Inject constructor(
                 )
             )
             conv.id
-        }.recoverCatching { e ->
-            throw IllegalStateException(e.toReadableApiMessage("Could not open conversation."), e)
         }
 
     suspend fun refreshAdminConversations(): Result<Unit> = runCatching {
@@ -153,8 +137,6 @@ class ChatRepository @Inject constructor(
                 }
             )
             res.hasMore
-        }.recoverCatching { e ->
-            throw IllegalStateException(e.toReadableApiMessage("Could not load messages."), e)
         }
 
     suspend fun sendMessageOptimistic(
@@ -226,23 +208,13 @@ class ChatRepository @Inject constructor(
     }
 
     suspend fun retryFailedMessage(failedMessage: CachedMessageEntity) {
-        pendingActionDao.delete(failedMessage.id)
         chatDao.deleteMessageById(failedMessage.id)
-        val inferredMime = failedMessage.attachmentPath?.let { path ->
-            when (path.substringAfterLast('.', "").lowercase()) {
-                "png" -> "image/png"
-                "webp" -> "image/webp"
-                "gif" -> "image/gif"
-                else -> "image/jpeg"
-            }
-        }
         sendMessageOptimistic(
             conversationId = failedMessage.conversationId,
             senderId = failedMessage.senderId,
             senderRole = failedMessage.senderRole,
             body = failedMessage.body,
-            attachmentPath = failedMessage.attachmentPath,
-            attachmentMime = inferredMime
+            attachmentPath = failedMessage.attachmentPath
         )
     }
 
@@ -250,32 +222,12 @@ class ChatRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             runCatching {
                 val resolver = context.contentResolver
-                val mime = (resolver.getType(uri) ?: "image/jpeg").substringBefore(";").trim()
-                val maxBytes = 5 * 1024 * 1024
-                val declaredLen = runCatching {
-                    resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-                }.getOrNull() ?: -1L
-                require(declaredLen <= maxBytes.toLong()) { "Image must be under 5 MB." }
-                val bytes = resolver.openInputStream(uri)?.use { input ->
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(16 * 1024)
-                    var total = 0
-                    var n: Int
-                    while (input.read(buf).also { n = it } != -1) {
-                        total += n
-                        require(total <= maxBytes) { "Image must be under 5 MB." }
-                        out.write(buf, 0, n)
-                    }
-                    out.toByteArray()
-                } ?: error("Could not read selected image.")
-                require(bytes.isNotEmpty()) { "Selected image is empty." }
+                val mime = resolver.getType(uri) ?: "image/jpeg"
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not read selected image.")
+                require(bytes.size <= 5 * 1024 * 1024) { "Image must be under 5 MB." }
 
                 val ext = mime.substringAfter("/", "jpg")
-                    .substringBefore("+")
-                    .lowercase()
-                    .let { if (it == "jpeg") "jpg" else it }
-                    .filter { it.isLetterOrDigit() }
-                    .ifBlank { "jpg" }
                 val filePart = MultipartBody.Part.createFormData(
                     "file",
                     "upload_${System.currentTimeMillis()}.$ext",
@@ -284,8 +236,6 @@ class ChatRepository @Inject constructor(
                 val convPart = conversationId.toRequestBody("text/plain".toMediaTypeOrNull())
                 val res = api.uploadChatAttachment(filePart, convPart)
                 res.path to mime
-            }.recoverCatching { e ->
-                throw IllegalStateException(e.toReadableApiMessage("Image upload failed."), e)
             }
         }
 
@@ -298,11 +248,10 @@ class ChatRepository @Inject constructor(
         chatDao.getDraft(conversationId)?.draftText ?: ""
 
     fun subscribeToConversation(conversationId: String) {
-        if (subscribedConversationId == conversationId && conversationJob?.isActive == true) return
-        conversationJob?.cancel()
+        if (subscribedConversationId == conversationId) return
         subscribedConversationId = conversationId
 
-        conversationJob = scope.launch {
+        scope.launch {
             runCatching {
                 val channel = supabase.realtime.channel("chat_conv_$conversationId")
                 val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
@@ -325,18 +274,18 @@ class ChatRepository @Inject constructor(
                     )
                     val existing = chatDao.getMessagesSnapshot(conversationId)
                     val merged = ChatDeduplicator.mergeWithoutDuplicates(existing, incoming)
-                    chatDao.replaceMessagesForConversation(conversationId, merged)
+                    chatDao.clearMessagesForConversation(conversationId)
+                    chatDao.upsertMessages(merged)
                 }
             }
         }
     }
 
     fun subscribeToAdminInbox() {
-        if (adminInboxSubscribed && adminInboxJob?.isActive == true) return
-        adminInboxJob?.cancel()
+        if (adminInboxSubscribed) return
         adminInboxSubscribed = true
 
-        adminInboxJob = scope.launch {
+        scope.launch {
             runCatching {
                 val channel = supabase.realtime.channel("admin_inbox_live")
                 val changes = channel.postgresChangeFlow<PostgresAction>(schema = "public") {

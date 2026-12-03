@@ -17,15 +17,6 @@ class SecureStorage @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     private val prefs: SharedPreferences by lazy {
-        createEncryptedPrefs().getOrElse {
-            runCatching { context.deleteSharedPreferences("coursehub_secure_vault") }
-            createEncryptedPrefs().getOrElse {
-                context.getSharedPreferences("coursehub_secure_vault_fallback", Context.MODE_PRIVATE)
-            }
-        }
-    }
-
-    private fun createEncryptedPrefs(): Result<SharedPreferences> = runCatching {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()

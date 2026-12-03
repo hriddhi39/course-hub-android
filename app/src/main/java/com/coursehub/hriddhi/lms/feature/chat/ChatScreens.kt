@@ -70,7 +70,6 @@ class ChatViewModel @Inject constructor(
 
     fun openConversation(explicitConversationId: String?) {
         viewModelScope.launch {
-            _error.value = null
             val s = session.value ?: return@launch
             val convId = explicitConversationId ?: chatRepository
                 .getOrCreateStudentConversation(s.userId, s.profile.fullName, s.profile.email)
@@ -109,7 +108,6 @@ class ChatViewModel @Inject constructor(
         val text = _draft.value.trim()
         if (text.isBlank()) return
         _draft.value = ""
-        _error.value = null
         viewModelScope.launch {
             chatRepository.sendMessageOptimistic(
                 conversationId = convId,
@@ -124,7 +122,6 @@ class ChatViewModel @Inject constructor(
         val convId = _conversationId.value ?: return
         val s = session.value ?: return
         viewModelScope.launch {
-            _error.value = null
             _isUploading.value = true
             chatRepository.uploadImageAttachment(convId, uri)
                 .onSuccess { (path, mime) ->
@@ -146,7 +143,6 @@ class ChatViewModel @Inject constructor(
     fun refreshMessages() {
         val convId = _conversationId.value ?: return
         viewModelScope.launch {
-            _error.value = null
             _isRefreshing.value = true
             chatRepository.loadMessagesPage(convId)
                 .onSuccess {
@@ -159,7 +155,6 @@ class ChatViewModel @Inject constructor(
     }
 
     fun retry(msg: CachedMessageEntity) {
-        _error.value = null
         viewModelScope.launch { chatRepository.retryFailedMessage(msg) }
     }
 }
@@ -192,8 +187,7 @@ fun DirectChatScreen(
         viewModel.openConversation(explicitConversationId)
     }
 
-    val newestMessageId = messages.lastOrNull()?.id
-    LaunchedEffect(newestMessageId) {
+    LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -255,12 +249,6 @@ fun DirectChatScreen(
 
             items(messages, key = { it.id }) { msg ->
                 val isMine = msg.senderId == session?.userId
-                val bubbleShape = RoundedCornerShape(
-                    topStart = 20.dp,
-                    topEnd = 20.dp,
-                    bottomStart = if (isMine) 20.dp else 6.dp,
-                    bottomEnd = if (isMine) 6.dp else 20.dp
-                )
                 Row(
                     horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
                     modifier = Modifier.fillMaxWidth()
@@ -269,7 +257,14 @@ fun DirectChatScreen(
                         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
                         modifier = Modifier
                             .widthIn(max = 290.dp)
-                            .clip(bubbleShape)
+                            .clip(
+                                RoundedCornerShape(
+                                    topStart = 20.dp,
+                                    topEnd = 20.dp,
+                                    bottomStart = if (isMine) 20.dp else 6.dp,
+                                    bottomEnd = if (isMine) 6.dp else 20.dp
+                                )
+                            )
                             .background(
                                 if (isMine) CourseHubPalette.AuroraIndigo.copy(alpha = 0.34f)
                                 else glass.elevatedSurface
@@ -278,7 +273,7 @@ fun DirectChatScreen(
                                 1.dp,
                                 if (isMine) CourseHubPalette.AuroraAqua.copy(alpha = 0.45f)
                                 else glass.glassBorder,
-                                bubbleShape
+                                RoundedCornerShape(20.dp)
                             )
                             .padding(12.dp)
                     ) {

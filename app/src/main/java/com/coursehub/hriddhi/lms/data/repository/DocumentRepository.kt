@@ -5,7 +5,6 @@ import android.util.Xml
 import com.coursehub.hriddhi.lms.core.database.CachedDocumentEntity
 import com.coursehub.hriddhi.lms.core.database.DocumentDao
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
-import com.coursehub.hriddhi.lms.core.network.toReadableApiMessage
 import com.coursehub.hriddhi.lms.data.model.DocumentDto
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
@@ -101,60 +100,36 @@ class DocumentRepository @Inject constructor(
                 } else {
                     File(context.cacheDir, "protected_preview").apply { mkdirs() }
                 }
-                val ext = access.fileType.lowercase().filter { it.isLetterOrDigit() }.ifBlank { "pdf" }
+                val ext = access.fileType.lowercase().ifBlank { "pdf" }
                 val targetFile = File(targetDir, "$docId.$ext")
-                val tempFile = File(targetDir, "$docId.$ext.tmp")
-                if (tempFile.exists()) tempFile.delete()
 
-                try {
-                    val req = Request.Builder().url(access.signedUrl).get().build()
-                    okHttpClient.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) error("Could not download authorized document (HTTP ${res.code}).")
-                        val body = res.body ?: error("Empty document stream.")
-                        val total = body.contentLength()
-                        var readTotal = 0L
-                        var lastPct = -1
+                val req = Request.Builder().url(access.signedUrl).get().build()
+                okHttpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) error("Could not download authorized document (HTTP ${res.code}).")
+                    val body = res.body ?: error("Empty document stream.")
+                    val total = body.contentLength().coerceAtLeast(1L)
+                    var readTotal = 0L
 
-                        body.byteStream().use { input ->
-                            FileOutputStream(tempFile).use { output ->
-                                val buf = ByteArray(16 * 1024)
-                                var n: Int
-                                while (input.read(buf).also { n = it } != -1) {
-                                    output.write(buf, 0, n)
-                                    readTotal += n
-                                    if (persist) {
-                                        val pct = if (total > 0L) {
-                                            ((readTotal * 100) / total).toInt().coerceIn(1, 99)
-                                        } else {
-                                            50
-                                        }
-                                        if (pct != lastPct) {
-                                            lastPct = pct
-                                            documentDao.updateDownloadStatus(docId, null, pct)
-                                        }
-                                    }
+                    body.byteStream().use { input ->
+                        FileOutputStream(targetFile).use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            var n: Int
+                            while (input.read(buf).also { n = it } != -1) {
+                                output.write(buf, 0, n)
+                                readTotal += n
+                                if (persist) {
+                                    val pct = ((readTotal * 100) / total).toInt().coerceIn(1, 99)
+                                    documentDao.updateDownloadStatus(docId, null, pct)
                                 }
                             }
                         }
                     }
-
-                    if (targetFile.exists()) targetFile.delete()
-                    if (!tempFile.renameTo(targetFile)) {
-                        tempFile.copyTo(targetFile, overwrite = true)
-                        tempFile.delete()
-                    }
-                } catch (e: Exception) {
-                    tempFile.delete()
-                    if (persist) documentDao.updateDownloadStatus(docId, null, 0)
-                    throw e
                 }
 
                 if (persist) {
                     documentDao.updateDownloadStatus(docId, targetFile.absolutePath, 100)
                 }
                 targetFile
-            }.recoverCatching { e ->
-                throw IllegalStateException(e.toReadableApiMessage("Unable to open document."), e)
             }
         }
 

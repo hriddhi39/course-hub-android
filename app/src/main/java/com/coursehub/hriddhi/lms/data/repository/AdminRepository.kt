@@ -8,7 +8,6 @@ import com.coursehub.hriddhi.lms.core.database.DocumentDao
 import com.coursehub.hriddhi.lms.core.media.YouTubeUtils
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
 import com.coursehub.hriddhi.lms.core.network.toReadableApiMessage
-import java.io.ByteArrayOutputStream
 import java.io.File
 import com.coursehub.hriddhi.lms.data.model.*
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -208,56 +207,17 @@ class AdminRepository @Inject constructor(
         }
     }
 
-    private fun readBoundedBytes(
-        uri: Uri,
-        maxBytes: Int,
-        tooLargeMessage: String,
-        readErrorMessage: String
-    ): ByteArray {
-        val resolver = context.contentResolver
-        val declaredLen = runCatching {
-            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-        }.getOrNull() ?: -1L
-        require(declaredLen <= maxBytes.toLong()) { tooLargeMessage }
-        val bytes = resolver.openInputStream(uri)?.use { input ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
-            var total = 0
-            var n: Int
-            while (input.read(buf).also { n = it } != -1) {
-                total += n
-                require(total <= maxBytes) { tooLargeMessage }
-                out.write(buf, 0, n)
-            }
-            out.toByteArray()
-        } ?: error(readErrorMessage)
-        require(bytes.isNotEmpty()) { "Selected file is empty." }
-        return bytes
-    }
-
-    private fun sanitizeImageExt(mime: String): String =
-        mime.substringAfter("/", "jpg")
-            .substringBefore(";")
-            .substringBefore("+")
-            .lowercase()
-            .let { if (it == "jpeg") "jpg" else it }
-            .filter { it.isLetterOrDigit() }
-            .ifBlank { "jpg" }
-
     suspend fun uploadThumbnailImage(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-            val bytes = readBoundedBytes(
-                uri = uri,
-                maxBytes = 5 * 1024 * 1024,
-                tooLargeMessage = "Thumbnail must be under 5 MB.",
-                readErrorMessage = "Unable to read selected thumbnail image."
-            )
-            val ext = sanitizeImageExt(mime)
-            val uniqueSuffix = UUID.randomUUID().toString().take(8)
-            val path = "course_thumb_${System.currentTimeMillis()}_${uniqueSuffix}.$ext"
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri) ?: "image/jpeg"
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Unable to read selected thumbnail image.")
+            require(bytes.size <= 5 * 1024 * 1024) { "Thumbnail must be under 5 MB." }
+            val ext = mime.substringAfter("/", "jpg")
+            val path = "course_thumb_${System.currentTimeMillis()}.$ext"
             val bucket = supabase.storage.from("course-thumbnails")
-            bucket.upload(path, bytes) { upsert = false }
+            bucket.upload(path, bytes) { upsert = true }
             bucket.publicUrl(path)
         }.recoverCatching { e ->
             throw IllegalStateException(e.toReadableApiMessage("Thumbnail upload failed."), e)
@@ -364,8 +324,6 @@ class AdminRepository @Inject constructor(
             }
             targetId
         }.getOrNull()
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not save course."), e)
     }
 
     suspend fun createSubject(courseId: String, title: String, sortOrder: Int): Result<Unit> = runCatching {
@@ -377,8 +335,6 @@ class AdminRepository @Inject constructor(
             }
         )
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not create subject."), e)
     }
 
     suspend fun updateSubject(subjectId: String, title: String): Result<Unit> = runCatching {
@@ -388,8 +344,6 @@ class AdminRepository @Inject constructor(
             filter { eq("id", subjectId) }
         }
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not update subject."), e)
     }
 
     suspend fun deleteSubject(subjectId: String): Result<Unit> = runCatching {
@@ -398,8 +352,6 @@ class AdminRepository @Inject constructor(
         }
         courseDao.deleteLessonsBySubjectId(subjectId)
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not delete subject."), e)
     }
 
     suspend fun createModule(
@@ -447,8 +399,6 @@ class AdminRepository @Inject constructor(
             }
         }
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not create chapter."), e)
     }
 
     suspend fun updateModule(moduleId: String, title: String): Result<Unit> = runCatching {
@@ -458,8 +408,6 @@ class AdminRepository @Inject constructor(
             filter { eq("id", moduleId) }
         }
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not update chapter."), e)
     }
 
     suspend fun deleteModule(moduleId: String): Result<Unit> = runCatching {
@@ -468,8 +416,6 @@ class AdminRepository @Inject constructor(
         }
         courseDao.deleteLessonsByModuleId(moduleId)
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not delete chapter."), e)
     }
 
     suspend fun createLesson(
@@ -542,8 +488,6 @@ class AdminRepository @Inject constructor(
             }
         }
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not save lecture."), e)
     }
 
     suspend fun updateLesson(
@@ -569,8 +513,6 @@ class AdminRepository @Inject constructor(
             filter { eq("id", lessonId) }
         }
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not update lecture."), e)
     }
 
     suspend fun uploadDocumentAndReturnId(
@@ -582,12 +524,12 @@ class AdminRepository @Inject constructor(
         allowDownload: Boolean
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = readBoundedBytes(
-                uri = uri,
-                maxBytes = 50 * 1024 * 1024,
-                tooLargeMessage = "File exceeds 50 MB limit. Use a Google Drive link for larger slides.",
-                readErrorMessage = "Unable to read selected document."
-            )
+            val resolver = context.contentResolver
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Unable to read selected document.")
+            require(bytes.size <= 50 * 1024 * 1024) {
+                "File exceeds 50 MB limit. Use a Google Drive link for larger slides."
+            }
             val ext = fileName.substringAfterLast(".", "pdf")
                 .lowercase()
                 .filter { it.isLetterOrDigit() }
@@ -596,31 +538,24 @@ class AdminRepository @Inject constructor(
                 .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
                 .take(48)
                 .ifBlank { "slide" }
+            val storagePath = "courses/$courseId/${System.currentTimeMillis()}_${safeBase}.$ext"
             val docId = UUID.randomUUID().toString()
-            val storagePath = "courses/$courseId/${System.currentTimeMillis()}_${docId.take(8)}_${safeBase}.$ext"
 
             val bucket = supabase.storage.from("course-documents")
-            bucket.upload(storagePath, bytes) { upsert = false }
-            try {
-                supabase.postgrest["documents"].insert(
-                    buildJsonObject {
-                        put("id", docId)
-                        put("course_id", courseId)
-                        put("title", title.trim())
-                        put("category", category.trim().ifBlank { "Lecture Notes" })
-                        put("file_type", ext)
-                        put("storage_path", storagePath)
-                        put("file_size_bytes", bytes.size.toLong())
-                        put("allow_download", allowDownload)
-                    }
-                )
-            } catch (dbErr: Exception) {
-                runCatching { bucket.delete(listOf(storagePath)) }
-                throw dbErr
-            }
+            bucket.upload(storagePath, bytes) { upsert = true }
+            supabase.postgrest["documents"].insert(
+                buildJsonObject {
+                    put("id", docId)
+                    put("course_id", courseId)
+                    put("title", title.trim())
+                    put("category", category.trim().ifBlank { "Lecture Notes" })
+                    put("file_type", ext)
+                    put("storage_path", storagePath)
+                    put("file_size_bytes", bytes.size.toLong())
+                    put("allow_download", allowDownload)
+                }
+            )
             docId
-        }.recoverCatching { e ->
-            throw IllegalStateException(e.toReadableApiMessage("Slide PDF upload failed."), e)
         }
     }
 
@@ -630,8 +565,6 @@ class AdminRepository @Inject constructor(
         }
         courseDao.deleteLessonById(lessonId)
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not delete lesson."), e)
     }
 
     suspend fun swapLessonOrder(
@@ -654,31 +587,27 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun toggleLessonLock(lessonId: String, locked: Boolean): Result<Unit> = runCatching {
-        val updatedDirectly = runCatching {
-            val rows = supabase.postgrest["lessons"].update({
-                set("is_locked", locked)
-            }) {
-                select()
-                filter { eq("id", lessonId) }
-            }.decodeList<LessonDto>()
-            rows.isNotEmpty()
-        }.getOrDefault(false)
-        if (!updatedDirectly) {
-            api.performCourseAction(
-                AdminCourseActionRequest(
-                    entity = "toggle_lesson_lock",
-                    lesson_id = lessonId,
-                    is_locked = locked
-                )
+        api.performCourseAction(
+            AdminCourseActionRequest(
+                entity = "toggle_lesson_lock",
+                lesson_id = lessonId,
+                is_locked = locked
             )
-        }
+        )
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not update lesson lock."), e)
     }
 
     suspend fun deleteCourse(courseId: String): Result<Unit> = runCatching {
-        // 1. Clean up Storage files in parallel before deleting DB rows
+        // 1. Immediately purge local Room DB & offline cached files for instant UI feedback
+        documentDao.getCourseDocumentsSnapshot(courseId).forEach { doc ->
+            doc.localFilePath?.let { path -> runCatching { File(path).delete() } }
+        }
+        documentDao.deleteDocumentsByCourseId(courseId)
+        bookmarkDao.deleteBookmarksByCourseId(courseId)
+        courseDao.deleteLessonsByCourseId(courseId)
+        courseDao.deleteCourseById(courseId)
+
+        // 2. Clean up Storage files in parallel before deleting DB rows
         coroutineScope {
             val docsClean = async {
                 runCatching {
@@ -709,7 +638,7 @@ class AdminRepository @Inject constructor(
             thumbClean.await()
         }
 
-        // 2. Direct hard delete in Supabase DB first (~150ms); verify row actually deleted (RLS can silently return 0 rows)
+        // 3. Direct hard delete in Supabase DB first (~150ms); verify row actually deleted (RLS can silently return 0 rows)
         val deletedDirectly = runCatching {
             val deletedRows = supabase.postgrest["courses"].delete {
                 select()
@@ -720,18 +649,7 @@ class AdminRepository @Inject constructor(
         if (!deletedDirectly) {
             api.performCourseAction(AdminCourseActionRequest(entity = "delete_course", id = courseId))
         }
-
-        // 3. Purge local Room DB & offline cached files only after remote delete succeeds
-        documentDao.getCourseDocumentsSnapshot(courseId).forEach { doc ->
-            doc.localFilePath?.let { path -> runCatching { File(path).delete() } }
-        }
-        documentDao.deleteDocumentsByCourseId(courseId)
-        bookmarkDao.deleteBookmarksByCourseId(courseId)
-        courseDao.deleteLessonsByCourseId(courseId)
-        courseDao.deleteCourseById(courseId)
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not delete course."), e)
     }
 
     suspend fun getEnrollments(): Result<List<EnrollmentDto>> = runCatching {
@@ -772,13 +690,13 @@ class AdminRepository @Inject constructor(
         allowDownload: Boolean
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val mime = (context.contentResolver.getType(uri) ?: "application/pdf").substringBefore(";").trim()
-            val bytes = readBoundedBytes(
-                uri = uri,
-                maxBytes = 50 * 1024 * 1024,
-                tooLargeMessage = "File exceeds 50 MB limit. Use a Google Drive link for larger slides.",
-                readErrorMessage = "Unable to read selected document."
-            )
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri) ?: "application/pdf"
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Unable to read selected document.")
+            require(bytes.size <= 50 * 1024 * 1024) {
+                "File exceeds 50 MB limit. Use a Google Drive link for larger slides."
+            }
 
             val ext = fileName.substringAfterLast(".", "pdf")
                 .lowercase()
@@ -788,37 +706,30 @@ class AdminRepository @Inject constructor(
                 .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
                 .take(48)
                 .ifBlank { "document" }
-            val safeAsciiName = "${safeBase}.$ext"
-            val uniqueSuffix = UUID.randomUUID().toString().take(8)
-            val storagePath = "courses/$courseId/${System.currentTimeMillis()}_${uniqueSuffix}_$safeAsciiName"
+            val storagePath = "courses/$courseId/${System.currentTimeMillis()}_${safeBase}.$ext"
 
             // Upload directly to Supabase Storage (bypasses Vercel 4.5MB HTTP 413 payload limit)
             val directResult = runCatching {
                 val bucket = supabase.storage.from("course-documents")
-                bucket.upload(storagePath, bytes) { upsert = false }
-                try {
-                    supabase.postgrest["documents"].insert(
-                        buildJsonObject {
-                            put("course_id", courseId)
-                            put("title", title.trim())
-                            put("category", category.trim().ifBlank { "Lecture Notes" })
-                            put("file_type", ext)
-                            put("storage_path", storagePath)
-                            put("file_size_bytes", bytes.size.toLong())
-                            put("allow_download", allowDownload)
-                        }
-                    )
-                } catch (dbErr: Exception) {
-                    runCatching { bucket.delete(listOf(storagePath)) }
-                    throw dbErr
-                }
+                bucket.upload(storagePath, bytes) { upsert = true }
+                supabase.postgrest["documents"].insert(
+                    buildJsonObject {
+                        put("course_id", courseId)
+                        put("title", title.trim())
+                        put("category", category.trim().ifBlank { "Lecture Notes" })
+                        put("file_type", ext)
+                        put("storage_path", storagePath)
+                        put("file_size_bytes", bytes.size.toLong())
+                        put("allow_download", allowDownload)
+                    }
+                )
             }
 
             if (directResult.isFailure) {
                 if (bytes.size <= 4 * 1024 * 1024) {
                     val filePart = MultipartBody.Part.createFormData(
                         "file",
-                        safeAsciiName,
+                        fileName,
                         bytes.toRequestBody(mime.toMediaTypeOrNull())
                     )
                     api.uploadAdminDocument(
@@ -834,13 +745,17 @@ class AdminRepository @Inject constructor(
                 }
             }
             Unit
-        }.recoverCatching { e ->
-            throw IllegalStateException(e.toReadableApiMessage("Document upload failed."), e)
         }
     }
 
     suspend fun deleteDocument(docId: String): Result<Unit> = runCatching {
-        // 1. Delete actual file from Supabase Storage ('course-documents')
+        // 1. Purge local cache & offline file immediately
+        documentDao.getDocument(docId)?.localFilePath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        documentDao.deleteDocumentById(docId)
+
+        // 2. Delete actual file from Supabase Storage ('course-documents')
         runCatching {
             val doc = supabase.postgrest["documents"]
                 .select { filter { eq("id", docId) } }
@@ -851,7 +766,7 @@ class AdminRepository @Inject constructor(
             }
         }
 
-        // 2. Direct DB delete first (~150ms); verify row actually deleted before skipping API fallback
+        // 3. Direct DB delete first (~150ms); verify row actually deleted before skipping API fallback
         val deletedDirectly = runCatching {
             val deletedRows = supabase.postgrest["documents"].delete {
                 select()
@@ -862,40 +777,24 @@ class AdminRepository @Inject constructor(
         if (!deletedDirectly) {
             api.deleteAdminDocument(DeleteDocumentRequest(docId))
         }
-
-        // 3. Purge local cache & offline file after remote delete succeeds
-        documentDao.getDocument(docId)?.localFilePath?.let { path ->
-            runCatching { File(path).delete() }
-        }
-        documentDao.deleteDocumentById(docId)
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not delete document."), e)
     }
 
     suspend fun publishAnnouncement(title: String, content: String, targetScope: String, courseId: String?): Result<Int> =
         runCatching {
             api.publishAnnouncement(AdminAnnouncementRequest(title, content, targetScope, courseId)).notifiedCount
-        }.recoverCatching { e ->
-            throw IllegalStateException(e.toReadableApiMessage("Could not publish announcement."), e)
         }
 
     suspend fun getAuditLogs(): Result<AdminAuditLogsResponse> = runCatching {
         api.getAuditLogs()
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not load audit logs."), e)
     }
 
     suspend fun updatePlatformSettings(settings: PlatformSettingsDto): Result<PlatformSettingsDto> = runCatching {
         api.updatePlatformSettings(settings).settings
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not save platform settings."), e)
     }
 
     suspend fun updateUserRole(userId: String, role: String, mode: String): Result<Unit> = runCatching {
         api.updateUserRole(AdminRoleRequest(userId, role, mode))
         Unit
-    }.recoverCatching { e ->
-        throw IllegalStateException(e.toReadableApiMessage("Could not update user role."), e)
     }
 }

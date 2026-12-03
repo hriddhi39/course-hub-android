@@ -11,7 +11,6 @@ import com.coursehub.hriddhi.lms.core.security.SecureStorage
 import com.coursehub.hriddhi.lms.data.model.*
 import com.google.firebase.messaging.FirebaseMessaging
 import io.github.jan.supabase.SupabaseClient
-import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
@@ -21,7 +20,6 @@ import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -43,7 +41,6 @@ class AuthRepository @Inject constructor(
     private val preferences: UserPreferences,
     private val secureStorage: SecureStorage,
     private val studentRepository: StudentRepository,
-    private val chatRepository: ChatRepository,
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -61,7 +58,6 @@ class AuthRepository @Inject constructor(
     val displacedSessionNotice: StateFlow<String?> = _displacedSessionNotice.asSharedFlow()
 
     private var realtimeStartedForUser: String? = null
-    private var securityWatcherJob: Job? = null
 
     @Volatile
     private var isHandlingDisplacement: Boolean = false
@@ -430,12 +426,16 @@ class AuthRepository @Inject constructor(
         if (lastToken.isNotBlank()) {
             runCatching { api.removeDeviceToken(DeviceTokenRequest(token = lastToken)) }
         }
-        val signOutScope = if (localOnly) SignOutScope.LOCAL else SignOutScope.GLOBAL
-        runCatching { supabase.auth.signOut(signOutScope) }
-        securityWatcherJob?.cancel()
-        securityWatcherJob = null
+        // In Supabase Kotlin SDK 3.0.2, signOut() clears the active session on this client;
+        // local/session storage is explicitly cleared right after below.
+        runCatching {
+    if (localOnly) {
+        supabase.auth.clearSession()
+    } else {
+        supabase.auth.signOut()
+    }
+}
         studentRepository.stopRealtimeCatalogSync()
-        chatRepository.stopRealtimeSubscriptions()
         runCatching { supabase.realtime.removeAllChannels() }
         realtimeStartedForUser = null
         clearLocalDeviceSessionId()
@@ -450,18 +450,16 @@ class AuthRepository @Inject constructor(
         db.chatDao().clearConversations()
         db.chatDao().clearMessages()
         db.notificationDao().clearNotifications()
-        db.notificationDao().clearAnnouncements()
         db.pendingActionDao().clearAll()
         _sessionState.value = null
     }
 
     private fun startRealtimeSecurityWatchers(userId: String) {
         studentRepository.startRealtimeCatalogSync(userId)
-        if (realtimeStartedForUser == userId && securityWatcherJob?.isActive == true) return
-        securityWatcherJob?.cancel()
+        if (realtimeStartedForUser == userId) return
         realtimeStartedForUser = userId
 
-        securityWatcherJob = scope.launch {
+        scope.launch {
             runCatching {
                 val channel = supabase.realtime.channel("security_guard_$userId")
                 val profileUpdates = channel.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
@@ -473,10 +471,7 @@ class AuthRepository @Inject constructor(
                 val notificationInserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                     table = "notifications"
                 }
-                val sessionRevocationsInsert = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
-                    table = "user_sessions"
-                }
-                val sessionRevocationsUpdate = channel.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
+                val sessionRevocations = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                     table = "user_sessions"
                 }
 
@@ -507,21 +502,18 @@ class AuthRepository @Inject constructor(
                         }
                     }
                 }
-                suspend fun handleSessionRevocationRecord(rec: kotlinx.serialization.json.JsonObject) {
-                    val targetUid = rec["user_id"]?.toString()?.trim('"')
-                    val isRevoked = rec["is_revoked"]?.toString()?.trim('"')?.equals("true", ignoreCase = true) == true
-                    val currentSession = _sessionState.value
-                    if (targetUid == userId && isRevoked && currentSession != null && !currentSession.isAdmin) {
-                        _displacedSessionNotice.value = "Your session was terminated by an administrator. Please sign in again."
-                        emitToast("Session terminated by administrator", isError = true)
-                        signOutInternal(localOnly = true, keepDisplacedNotice = true)
+                launch {
+                    sessionRevocations.collect { action ->
+                        val rec = action.record
+                        val targetUid = rec["user_id"]?.toString()?.trim('"')
+                        val isRevoked = rec["is_revoked"]?.toString()?.trim('"')?.equals("true", ignoreCase = true) == true
+                        val currentSession = _sessionState.value
+                        if (targetUid == userId && isRevoked && currentSession != null && !currentSession.isAdmin) {
+                            _displacedSessionNotice.value = "Your session was terminated by an administrator. Please sign in again."
+                            emitToast("Session terminated by administrator", isError = true)
+                            signOutInternal(localOnly = true, keepDisplacedNotice = true)
+                        }
                     }
-                }
-                launch {
-                    sessionRevocationsInsert.collect { action -> handleSessionRevocationRecord(action.record) }
-                }
-                launch {
-                    sessionRevocationsUpdate.collect { action -> handleSessionRevocationRecord(action.record) }
                 }
                 launch {
                     settingsUpdates.collect {
