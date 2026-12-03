@@ -55,7 +55,7 @@ class AuthRepository @Inject constructor(
     val toastEvents: SharedFlow<Pair<String, Boolean>> = _toastEvents.asSharedFlow()
 
     private val _displacedSessionNotice = MutableStateFlow<String?>(null)
-    val displacedSessionNotice: StateFlow<String?> = _displacedSessionNotice.asSharedFlow()
+    val displacedSessionNotice: StateFlow<String?> = _displacedSessionNotice.asStateFlow()
 
     private var realtimeStartedForUser: String? = null
 
