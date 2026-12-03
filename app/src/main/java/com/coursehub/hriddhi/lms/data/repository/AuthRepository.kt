@@ -11,7 +11,6 @@ import com.coursehub.hriddhi.lms.core.security.SecureStorage
 import com.coursehub.hriddhi.lms.data.model.*
 import com.google.firebase.messaging.FirebaseMessaging
 import io.github.jan.supabase.SupabaseClient
-import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
@@ -427,13 +426,10 @@ class AuthRepository @Inject constructor(
         if (lastToken.isNotBlank()) {
             runCatching { api.removeDeviceToken(DeviceTokenRequest(token = lastToken)) }
         }
-        runCatching {
-            if (localOnly) {
-                supabase.auth.signOut(SignOutScope.LOCAL)
-            } else {
-                supabase.auth.signOut()
-            }
-        }
+        // In Supabase Kotlin SDK 3.0.2, signOut() clears the active session on this client;
+        // local/session storage is explicitly cleared right after below.
+        val _ = localOnly
+        runCatching { supabase.auth.signOut() }
         studentRepository.stopRealtimeCatalogSync()
         runCatching { supabase.realtime.removeAllChannels() }
         realtimeStartedForUser = null

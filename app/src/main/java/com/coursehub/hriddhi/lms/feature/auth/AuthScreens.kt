@@ -213,13 +213,13 @@ fun LoginScreen(
                                 Text(
                                     text = "Active Session Moved to Another Device",
                                     color = CourseHubPalette.AuroraAmber,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = displacedNotice.orEmpty(),
                                     color = glass.textSecondary,
-                                    style = MaterialTheme.typography.bodySmall
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
                             }
                             IconButton(
