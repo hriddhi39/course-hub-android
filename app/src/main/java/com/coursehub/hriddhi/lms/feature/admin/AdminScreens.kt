@@ -987,10 +987,9 @@ fun AdminControlCenterScreen(
                     )
                     Text("Course Hub ${activeSession.primaryRoleLabel}", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (activeTab == "Courses & Videos") {
-                        IconButton(onClick = {
-                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                        LiquidGlassIconButton(onClick = {
                             showCourseSearch = !showCourseSearch
                             if (!showCourseSearch) courseSearchQuery = ""
                         }) {
@@ -998,8 +997,7 @@ fun AdminControlCenterScreen(
                         }
                     }
                     if (onTogglePrivacyBlur != null) {
-                        IconButton(onClick = {
-                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                        LiquidGlassIconButton(onClick = {
                             onTogglePrivacyBlur()
                         }) {
                             Icon(

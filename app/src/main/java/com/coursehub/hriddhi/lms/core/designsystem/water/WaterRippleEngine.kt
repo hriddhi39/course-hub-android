@@ -253,19 +253,22 @@ float2 computeWaveGradient(float2 coord, float4 rip, float amp, float freq, floa
 
     float waveFront = age * speed;
     float signedDist = dist - waveFront;
-    float bandWidth = 42.0 + age * 78.0;
+    // Density-normalized crisp capillary wave packet (prevents wide smudgy blur)
+    float waveLen = 6.28318 / max(freq, 0.005);
+    float bandWidth = waveLen * (0.48 + age * 0.65);
     float packet = exp(-(signedDist * signedDist) / (2.0 * bandWidth * bandWidth));
-    if (packet < 0.003) {
+    if (packet < 0.004) {
         return float2(0.0, 0.0);
     }
 
-    float edgeFade = smoothstep(maxRad, maxRad * 0.62, dist);
+    float edgeFade = smoothstep(maxRad, maxRad * 0.60, dist);
     float timeDecay = exp(-age * damping) * rip.w;
-    float radialAtten = 1.0 / (1.0 + dist * 0.0028);
+    float radialAtten = 1.0 / (1.0 + dist * 0.0032);
     float envelope = amp * packet * timeDecay * radialAtten * edgeFade;
 
     float phase = signedDist * freq;
-    float dhdr = cos(phase) * 0.82 + cos(phase * 1.92 + 0.5) * 0.18;
+    // Crisp primary liquid crest + tight capillary ripple harmonic
+    float dhdr = cos(phase) * 0.78 + cos(phase * 2.05 + 0.45) * 0.22;
     float2 radialDir = delta / dist;
     return radialDir * (envelope * dhdr);
 }
@@ -305,7 +308,11 @@ half4 main(float2 fragCoord) {
     }
 
     float2 maxCoord = max(resolution - float2(1.0, 1.0), float2(1.0, 1.0));
-    float2 disp = grad * (refractScale * 1.45);
+    // Softly cap max pixel displacement so typography bends cleanly like glass without blurring
+    float2 rawDisp = grad * (refractScale * 1.15);
+    float dispLen = length(rawDisp);
+    float maxDisp = max(amp * 1.35, 6.0);
+    float2 disp = dispLen > maxDisp ? (rawDisp * (maxDisp / dispLen)) : rawDisp;
     float2 baseSample = clamp(fragCoord + disp, float2(0.0, 0.0), maxCoord);
 
     half4 color;
@@ -320,25 +327,26 @@ half4 main(float2 fragCoord) {
         color = composable.eval(baseSample);
     }
 
-    float3 normal = normalize(float3(-grad.x * 0.14, -grad.y * 0.14, 1.0));
-    float3 keyLight = normalize(float3(-0.34, -0.68, 0.65));
-    float3 rimLight = normalize(float3(0.46, 0.42, 0.78));
+    // Crisp mirror-like water normal & specular crest reflection
+    float3 normal = normalize(float3(-grad.x * 0.20, -grad.y * 0.20, 1.0));
+    float3 keyLight = normalize(float3(-0.32, -0.66, 0.68));
+    float3 rimLight = normalize(float3(0.48, 0.44, 0.76));
     float3 viewDir = float3(0.0, 0.0, 1.0);
 
     float3 halfKey = normalize(keyLight + viewDir);
-    float specKey = pow(max(dot(normal, halfKey), 0.0), 34.0);
+    float specKey = pow(max(dot(normal, halfKey), 0.0), 46.0);
 
     float3 halfRim = normalize(rimLight + viewDir);
-    float specRim = pow(max(dot(normal, halfRim), 0.0), 18.0);
+    float specRim = pow(max(dot(normal, halfRim), 0.0), 22.0);
 
-    float slopeLit = dot(normal, keyLight) - 0.65;
-    float troughShade = clamp(-slopeLit * 0.36, 0.0, 0.22) * clamp(gradMag * 0.18, 0.0, 1.0);
-    float waveVis = clamp(gradMag * 0.14, 0.0, 1.0);
+    float slopeLit = dot(normal, keyLight) - 0.66;
+    float waveVis = clamp(gradMag * 0.22, 0.0, 1.0);
+    float troughShade = clamp(-slopeLit * 0.44, 0.0, 0.26) * waveVis;
 
     float3 rgb = float3(color.rgb);
     rgb *= (1.0 - troughShade);
-    rgb += float3(1.0, 1.0, 1.0) * (specKey * 0.34 * highlightScale * waveVis);
-    rgb += accentColor.rgb * (specRim * 0.24 * highlightScale * waveVis);
+    rgb += float3(1.0, 1.0, 1.0) * (specKey * 0.50 * highlightScale * waveVis);
+    rgb += accentColor.rgb * (specRim * 0.30 * highlightScale * waveVis);
 
     return half4(clamp(rgb, 0.0, 1.0), color.a);
 }
@@ -500,7 +508,7 @@ fun Modifier.waterSurfaceViewport(
             drawContent()
             val tick = engine.frameCounter
             val cfg = engine.config
-            val needsCanvasFallback = !cfg.enableShaderDisplacement || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+            val needsCanvasFallback = !cfg.enableShaderDisplacement || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || runtimeShader == null
             if (tick >= 0 && needsCanvasFallback && engine.hasActiveSimulation) {
                 if (engine.depressionAmount > 0.01f) {
                     val depR = cfg.depressionRadiusPx * (0.85f + 0.15f * engine.depressionAmount)

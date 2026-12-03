@@ -51,7 +51,7 @@ half4 main(float2 fragCoord) {
     float vignette = smoothstep(0.92, 0.14, length(centered));
 
     float3 col = mix(accentA.rgb, accentB.rgb, softWave);
-    float intensity = caustic * vignette * 0.075;
+    float intensity = caustic * vignette * 0.115;
     return half4(col * intensity, intensity);
 }
 """
@@ -132,15 +132,30 @@ fun AmbientWaterBackgroundLayer(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            glass.accentPrimary.copy(alpha = 0.22f),
-                            glass.aura2.copy(alpha = 0.14f),
+                            glass.accentPrimary.copy(alpha = 0.28f),
+                            glass.aura2.copy(alpha = 0.18f),
                             Color.Transparent
                         ),
                         center = cyanCenter,
-                        radius = w * 0.92f
+                        radius = w * 0.96f
                     ),
                     center = cyanCenter,
-                    radius = w * 0.92f
+                    radius = w * 0.96f
+                )
+
+                // Soft liquid ribbon sweeping diagonally behind translucent glass panels
+                val ribbonOffset = h * (0.04f * sin(phase))
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            glass.accentPrimary.copy(alpha = 0.09f),
+                            glass.accentSecondary.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, h * 0.16f + ribbonOffset),
+                        end = Offset(w, h * 0.62f - ribbonOffset)
+                    )
                 )
 
                 val violetCenter = Offset(
@@ -150,15 +165,15 @@ fun AmbientWaterBackgroundLayer(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            glass.accentSecondary.copy(alpha = 0.19f),
-                            glass.aura3.copy(alpha = 0.10f),
+                            glass.accentSecondary.copy(alpha = 0.25f),
+                            glass.aura3.copy(alpha = 0.13f),
                             Color.Transparent
                         ),
                         center = violetCenter,
-                        radius = w * 0.84f
+                        radius = w * 0.88f
                     ),
                     center = violetCenter,
-                    radius = w * 0.84f
+                    radius = w * 0.88f
                 )
 
                 val dockCenter = Offset(
@@ -168,15 +183,15 @@ fun AmbientWaterBackgroundLayer(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            glass.accentPrimary.copy(alpha = 0.15f),
-                            glass.aura4.copy(alpha = 0.08f),
+                            glass.accentPrimary.copy(alpha = 0.22f),
+                            glass.aura4.copy(alpha = 0.11f),
                             Color.Transparent
                         ),
                         center = dockCenter,
-                        radius = w * 0.78f
+                        radius = w * 0.82f
                     ),
                     center = dockCenter,
-                    radius = w * 0.78f
+                    radius = w * 0.82f
                 )
 
                 if (enableCaustics) {

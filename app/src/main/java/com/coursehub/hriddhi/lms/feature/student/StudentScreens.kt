@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -37,6 +38,7 @@ import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.coursehub.hriddhi.lms.core.database.*
 import com.coursehub.hriddhi.lms.core.designsystem.*
+import com.coursehub.hriddhi.lms.core.preferences.GlassUiStyle
 import com.coursehub.hriddhi.lms.core.media.CourseVideoPlayer
 import com.coursehub.hriddhi.lms.core.media.YouTubeUtils
 import com.coursehub.hriddhi.lms.data.model.StudentNoteDto
@@ -300,14 +302,10 @@ fun StudentDashboardScreen(
                         )
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (onTogglePrivacyBlur != null) {
-                            IconButton(
-                                onClick = {
-                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                    onTogglePrivacyBlur()
-                                },
-                                modifier = Modifier.size(40.dp)
+                            LiquidGlassIconButton(
+                                onClick = { onTogglePrivacyBlur() }
                             ) {
                                 Icon(
                                     imageVector = if (privacyBlur) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -316,12 +314,8 @@ fun StudentDashboardScreen(
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                onOpenNotifications()
-                            },
-                            modifier = Modifier.size(40.dp)
+                        LiquidGlassIconButton(
+                            onClick = { onOpenNotifications() }
                         ) {
                             BadgedBox(badge = {
                                 if (unreadNotifs > 0) Badge { Text("$unreadNotifs") }
@@ -561,21 +555,48 @@ fun StudentDashboardScreen(
 @Composable
 private fun StatMiniBox(label: String, value: Int, color: Color, onClick: () -> Unit) {
     val glass = LocalGlassColors.current
+    val isWaterRipple = LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE
     val triggerHaptic = rememberSafeHaptic()
+    val shape = RoundedCornerShape(16.dp)
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(glass.elevatedSurface.copy(alpha = 0.6f))
-            .waterDropletRipple(enabled = true, rippleTint = color)
-            .border(1.dp, glass.glassBorder, RoundedCornerShape(14.dp))
+            .clip(shape)
+            .background(
+                if (isWaterRipple) {
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.18f),
+                            glass.elevatedSurface.copy(alpha = 0.42f)
+                        )
+                    )
+                } else {
+                    val flat = glass.elevatedSurface.copy(alpha = 0.6f)
+                    Brush.verticalGradient(listOf(flat, flat))
+                }
+            )
+            .border(
+                1.dp,
+                if (isWaterRipple) {
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.62f),
+                            color.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.22f)
+                        )
+                    )
+                } else {
+                    Brush.linearGradient(listOf(glass.glassBorder, glass.glassBorder))
+                },
+                shape
+            )
             .clickable {
                 triggerHaptic(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .padding(horizontal = 13.dp, vertical = 9.dp)
     ) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
         AnimatedStatNumber(
@@ -589,14 +610,41 @@ private fun StatMiniBox(label: String, value: Int, color: Color, onClick: () -> 
 @Composable
 private fun StatusMiniPill(count: Int, label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val glass = LocalGlassColors.current
+    val isWaterRipple = LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE
     val triggerHaptic = rememberSafeHaptic()
+    val shape = RoundedCornerShape(16.dp)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(color.copy(alpha = 0.14f))
-            .waterDropletRipple(enabled = true, rippleTint = color)
-            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .clip(shape)
+            .background(
+                if (isWaterRipple) {
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.16f),
+                            color.copy(alpha = 0.16f),
+                            color.copy(alpha = 0.08f)
+                        )
+                    )
+                } else {
+                    Brush.verticalGradient(listOf(color.copy(alpha = 0.14f), color.copy(alpha = 0.14f)))
+                }
+            )
+            .border(
+                1.dp,
+                if (isWaterRipple) {
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.62f),
+                            color.copy(alpha = 0.56f),
+                            Color.White.copy(alpha = 0.22f)
+                        )
+                    )
+                } else {
+                    Brush.linearGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.35f)))
+                },
+                shape
+            )
             .clickable {
                 triggerHaptic(HapticFeedbackType.TextHandleMove)
                 onClick()

@@ -301,11 +301,11 @@ fun LiquidGlassCard(
         when {
             isWaterRipple -> Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.44f),
-                    glass.accentPrimary.copy(alpha = 0.28f),
-                    Color.White.copy(alpha = 0.10f),
-                    glass.accentSecondary.copy(alpha = 0.24f),
-                    Color.White.copy(alpha = 0.26f)
+                    Color.White.copy(alpha = 0.72f),
+                    glass.accentPrimary.copy(alpha = 0.42f),
+                    Color.White.copy(alpha = 0.14f),
+                    glass.accentSecondary.copy(alpha = 0.34f),
+                    Color.White.copy(alpha = 0.46f)
                 )
             )
             isObsidianClear -> Brush.linearGradient(
@@ -368,45 +368,48 @@ fun LiquidGlassCard(
                 )
                 val waterTopSpecular = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.26f),
+                        Color.White.copy(alpha = 0.08f),
                         glass.accentPrimary.copy(alpha = 0.04f),
                         Color.Transparent
                     ),
                     startY = 0f,
-                    endY = size.height * 0.36f
+                    endY = size.height * 0.42f
                 )
                 val waterInnerShadow = Brush.verticalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color.Black.copy(alpha = 0.26f)
+                        Color.Black.copy(alpha = 0.18f)
                     ),
-                    startY = size.height * 0.68f,
+                    startY = size.height * 0.72f,
                     endY = size.height
                 )
                 val waterDiagonalRefraction = Brush.linearGradient(
                     colors = listOf(
+                        Color.White.copy(alpha = 0.09f),
                         Color.Transparent,
-                        Color.White.copy(alpha = 0.055f),
-                        glass.accentPrimary.copy(alpha = 0.05f),
-                        Color.Transparent
+                        glass.accentPrimary.copy(alpha = 0.10f),
+                        Color.Transparent,
+                        Color.White.copy(alpha = 0.06f)
                     ),
                     start = Offset(0f, 0f),
-                    end = Offset(size.width * 0.85f, size.height * 0.85f)
+                    end = Offset(size.width, size.height)
                 )
                 val waterBottomRim = Brush.horizontalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        glass.accentPrimary.copy(alpha = 0.28f),
-                        Color.White.copy(alpha = 0.20f),
-                        glass.accentSecondary.copy(alpha = 0.20f),
+                        glass.accentPrimary.copy(alpha = 0.45f),
+                        Color.White.copy(alpha = 0.36f),
+                        glass.accentSecondary.copy(alpha = 0.30f),
                         Color.Transparent
                     )
                 )
                 val waterTopRim = Brush.horizontalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color.White.copy(alpha = 0.55f),
-                        glass.accentPrimary.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.78f),
+                        glass.accentPrimary.copy(alpha = 0.42f),
+                        Color.White.copy(alpha = 0.52f),
                         Color.Transparent
                     )
                 )
@@ -434,18 +437,38 @@ fun LiquidGlassCard(
                                     cornerRadius = CornerRadius(r, r)
                                 )
                             }
-                            // Hairline top & bottom optical glass rims
+                            // Inner 2mm optical glass thickness bevel stroke
+                            val insetPx = 1.5.dp.toPx()
+                            val innerR = (r - insetPx).coerceAtLeast(4f)
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        Color.Transparent,
+                                        glass.accentPrimary.copy(alpha = 0.16f),
+                                        Color.White.copy(alpha = 0.12f)
+                                    )
+                                ),
+                                topLeft = Offset(insetPx, insetPx),
+                                size = Size(
+                                    (size.width - insetPx * 2f).coerceAtLeast(1f),
+                                    (size.height - insetPx * 2f).coerceAtLeast(1f)
+                                ),
+                                cornerRadius = CornerRadius(innerR, innerR),
+                                style = Stroke(width = 0.85.dp.toPx())
+                            )
+                            // Hairline top & bottom optical glass specular ridges
                             drawLine(
                                 brush = waterTopRim,
                                 start = Offset(r, 1.2f),
                                 end = Offset((size.width - r).coerceAtLeast(r), 1.2f),
-                                strokeWidth = 1.6f
+                                strokeWidth = 2.0f
                             )
                             drawLine(
                                 brush = waterBottomRim,
                                 start = Offset(r, size.height - 1.2f),
                                 end = Offset((size.width - r).coerceAtLeast(r), size.height - 1.2f),
-                                strokeWidth = 1.8f
+                                strokeWidth = 2.0f
                             )
                         }
                         isObsidianClear -> {
@@ -512,7 +535,9 @@ fun LiquidDropletSwitch(
     enabled: Boolean = true
 ) {
     val glass = LocalGlassColors.current
-    val isObsidianClear = LocalGlassUiStyle.current == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
+    val uiStyle = LocalGlassUiStyle.current
+    val isObsidianClear = uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
+    val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val reducedMotion = LocalReducedMotion.current
     val triggerHaptic = rememberSafeHaptic()
 
@@ -526,18 +551,21 @@ fun LiquidDropletSwitch(
     )
 
     val trackColor by animateColorAsState(
-        targetValue = if (isObsidianClear) {
-            if (checked) glass.accentPrimary.copy(alpha = 0.30f) else Color(0xCC090B0E)
-        } else if (checked) {
-            glass.accentPrimary.copy(alpha = if (glass.isDark) 0.42f else 0.34f)
-        } else {
-            if (glass.isDark) Color.White.copy(alpha = 0.12f) else Color(0x260F172A)
+        targetValue = when {
+            isWaterRipple -> if (checked) glass.accentPrimary.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.11f)
+            isObsidianClear -> if (checked) glass.accentPrimary.copy(alpha = 0.30f) else Color(0xCC090B0E)
+            checked -> glass.accentPrimary.copy(alpha = if (glass.isDark) 0.42f else 0.34f)
+            else -> if (glass.isDark) Color.White.copy(alpha = 0.12f) else Color(0x260F172A)
         },
         animationSpec = if (reducedMotion) snap() else tween(240),
         label = "dropletTrackColor"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (checked) glass.accentPrimary.copy(alpha = 0.80f) else glass.glassBorder,
+        targetValue = when {
+            isWaterRipple -> if (checked) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.36f)
+            checked -> glass.accentPrimary.copy(alpha = 0.80f)
+            else -> glass.glassBorder
+        },
         animationSpec = if (reducedMotion) snap() else tween(240),
         label = "dropletBorderColor"
     )
@@ -670,9 +698,8 @@ fun AnimatedRefreshButton(
         }
     }
 
-    IconButton(
+    LiquidGlassIconButton(
         onClick = {
-            triggerHaptic(HapticFeedbackType.TextHandleMove)
             tapCount++
             onClick()
         }
@@ -686,6 +713,99 @@ fun AnimatedRefreshButton(
             }
         )
     }
+}
+
+/**
+ * Apple-inspired circular Liquid Glass icon capsule in Water Ripple UI mode.
+ * Preserves standard IconButton styling in Classic and Obsidian themes.
+ */
+@Composable
+fun LiquidGlassIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val glass = LocalGlassColors.current
+    val isWaterRipple = LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE
+    val reducedMotion = LocalReducedMotion.current
+    val triggerHaptic = rememberSafeHaptic()
+
+    if (!isWaterRipple) {
+        IconButton(
+            onClick = {
+                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+            modifier = modifier.size(size)
+        ) {
+            Box(contentAlignment = Alignment.Center, content = content)
+        }
+        return
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scaleState = animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) 0.91f else 1f,
+        animationSpec = if (reducedMotion) snap() else LiquidMotionTokens.buttonPressSpring,
+        label = "glassIconScale"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                if (!reducedMotion) {
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
+                }
+            }
+            .clip(CircleShape)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.24f),
+                            glass.elevatedSurface.copy(alpha = 0.42f),
+                            Color(0xFF060E1A).copy(alpha = 0.48f)
+                        )
+                    )
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.34f),
+                            Color.Transparent
+                        ),
+                        center = Offset(this.size.width * 0.34f, this.size.height * 0.22f),
+                        radius = this.size.minDimension * 0.56f
+                    )
+                )
+            }
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.72f),
+                        glass.accentPrimary.copy(alpha = 0.42f),
+                        Color.White.copy(alpha = 0.18f),
+                        Color.White.copy(alpha = 0.42f)
+                    )
+                ),
+                shape = CircleShape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        content = content
+    )
 }
 
 @Composable
@@ -757,18 +877,28 @@ fun PearlPrimaryButton(
     loading: Boolean = false,
     icon: ImageVector? = null
 ) {
+    val glass = LocalGlassColors.current
+    val isWaterRipple = LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE
     val reducedMotion = LocalReducedMotion.current
     val triggerHaptic = rememberSafeHaptic()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
-        targetValue = if (pressed && enabled && !reducedMotion) 0.96f else 1f,
-        animationSpec = if (reducedMotion) snap() else spring(
-            stiffness = Spring.StiffnessMedium,
-            dampingRatio = Spring.DampingRatioMediumBouncy
-        ),
+        targetValue = if (pressed && enabled && !reducedMotion) {
+            if (isWaterRipple) LiquidMotionTokens.BUTTON_PRESS_SCALE else 0.96f
+        } else 1f,
+        animationSpec = if (reducedMotion) snap() else if (isWaterRipple) {
+            LiquidMotionTokens.buttonPressSpring
+        } else {
+            spring(
+                stiffness = Spring.StiffnessMedium,
+                dampingRatio = Spring.DampingRatioMediumBouncy
+            )
+        },
         label = "pearlScale"
     )
+    val contentColor = if (isWaterRipple) Color.White else CourseHubPalette.PearlInk
+    val pillShape = RoundedCornerShape(999.dp)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -780,19 +910,74 @@ fun PearlPrimaryButton(
                 }
             }
             .height(52.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        Color(0xFFFFFFFF),
-                        Color(0xFFEAF2FF),
-                        Color(0xFFF6F1FF)
+            .clip(pillShape)
+            .then(
+                if (isWaterRipple) {
+                    Modifier.drawBehind {
+                        val r = size.height / 2f
+                        val alphaMult = if (enabled) 1f else 0.45f
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.28f * alphaMult),
+                                    glass.accentPrimary.copy(alpha = 0.26f * alphaMult),
+                                    Color(0xFF0A1628).copy(alpha = 0.48f * alphaMult)
+                                )
+                            ),
+                            cornerRadius = CornerRadius(r, r)
+                        )
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.42f * alphaMult), Color.Transparent),
+                                startY = 0f,
+                                endY = size.height * 0.48f
+                            ),
+                            size = Size(size.width, size.height * 0.48f),
+                            cornerRadius = CornerRadius(r, r)
+                        )
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.85f * alphaMult),
+                                    glass.accentPrimary.copy(alpha = 0.55f * alphaMult),
+                                    Color.Transparent
+                                )
+                            ),
+                            start = Offset(r * 0.7f, 1.4f),
+                            end = Offset((size.width - r * 0.7f).coerceAtLeast(r), 1.4f),
+                            strokeWidth = 1.8f
+                        )
+                    }
+                } else {
+                    Modifier.background(
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFFFFFFFF),
+                                Color(0xFFEAF2FF),
+                                Color(0xFFF6F1FF)
+                            )
+                        ),
+                        alpha = if (enabled) 1f else 0.45f
                     )
-                ),
-                alpha = if (enabled) 1f else 0.45f
+                }
             )
-            .waterDropletRipple(enabled = enabled && !loading, rippleTint = CourseHubPalette.AuroraIndigo)
-            .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+            .border(
+                width = if (isWaterRipple) 1.2.dp else 1.dp,
+                brush = if (isWaterRipple) {
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.82f),
+                            glass.accentPrimary.copy(alpha = 0.62f),
+                            Color.White.copy(alpha = 0.28f),
+                            glass.accentSecondary.copy(alpha = 0.48f)
+                        )
+                    )
+                } else {
+                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.85f)))
+                },
+                shape = pillShape
+            )
             .clickable(
                 enabled = enabled && !loading,
                 interactionSource = interactionSource,
@@ -805,7 +990,7 @@ fun PearlPrimaryButton(
     ) {
         if (loading) {
             CircularProgressIndicator(
-                color = CourseHubPalette.PearlInk,
+                color = contentColor,
                 strokeWidth = 2.5.dp,
                 modifier = Modifier.size(22.dp)
             )
@@ -818,14 +1003,14 @@ fun PearlPrimaryButton(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = CourseHubPalette.PearlInk,
+                        tint = contentColor,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                 }
                 Text(
                     text = text,
-                    color = CourseHubPalette.PearlInk,
+                    color = contentColor,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     maxLines = 1,
@@ -846,31 +1031,45 @@ fun PrismaticPillButton(
     icon: ImageVector? = null
 ) {
     val glass = LocalGlassColors.current
-    val isObsidianClear = LocalGlassUiStyle.current == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
+    val uiStyle = LocalGlassUiStyle.current
+    val isObsidianClear = uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
+    val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val reducedMotion = LocalReducedMotion.current
     val triggerHaptic = rememberSafeHaptic()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
-        targetValue = if (pressed && enabled && !reducedMotion) 0.95f else 1f,
-        animationSpec = if (reducedMotion) snap() else spring(
-            stiffness = Spring.StiffnessMedium,
-            dampingRatio = Spring.DampingRatioMediumBouncy
-        ),
+        targetValue = if (pressed && enabled && !reducedMotion) {
+            if (isWaterRipple) LiquidMotionTokens.BUTTON_PRESS_SCALE else 0.95f
+        } else 1f,
+        animationSpec = if (reducedMotion) snap() else if (isWaterRipple) {
+            LiquidMotionTokens.buttonPressSpring
+        } else {
+            spring(
+                stiffness = Spring.StiffnessMedium,
+                dampingRatio = Spring.DampingRatioMediumBouncy
+            )
+        },
         label = "pillScale"
     )
 
-    val gradient = remember(glass, isObsidianClear) {
-        if (isObsidianClear) {
-            Brush.linearGradient(
+    val gradient = remember(glass, isObsidianClear, isWaterRipple) {
+        when {
+            isWaterRipple -> Brush.linearGradient(
+                listOf(
+                    glass.accentPrimary.copy(alpha = 0.38f),
+                    CourseHubPalette.WaterElectricBlue.copy(alpha = 0.30f),
+                    glass.accentSecondary.copy(alpha = 0.28f)
+                )
+            )
+            isObsidianClear -> Brush.linearGradient(
                 listOf(
                     Color(0xFF232933),
                     glass.accentPrimary.copy(alpha = 0.58f),
                     Color(0xFF1A2029)
                 )
             )
-        } else {
-            Brush.horizontalGradient(
+            else -> Brush.horizontalGradient(
                 listOf(
                     glass.accentPrimary,
                     CourseHubPalette.AuroraIndigo,
@@ -895,8 +1094,51 @@ fun PrismaticPillButton(
                 brush = gradient,
                 alpha = if (enabled) 1f else 0.45f
             )
-            .waterDropletRipple(enabled = enabled && !loading, rippleTint = Color.White)
-            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+            .then(
+                if (isWaterRipple) {
+                    Modifier.drawBehind {
+                        val r = size.height / 2f
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.36f), Color.Transparent),
+                                startY = 0f,
+                                endY = size.height * 0.48f
+                            ),
+                            size = Size(size.width, size.height * 0.48f),
+                            cornerRadius = CornerRadius(r, r)
+                        )
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.78f),
+                                    glass.accentPrimary.copy(alpha = 0.55f),
+                                    Color.Transparent
+                                )
+                            ),
+                            start = Offset(r * 0.65f, 1.4f),
+                            end = Offset((size.width - r * 0.65f).coerceAtLeast(r), 1.4f),
+                            strokeWidth = 1.6f
+                        )
+                    }
+                } else Modifier
+            )
+            .border(
+                width = if (isWaterRipple) 1.2.dp else 1.dp,
+                brush = if (isWaterRipple) {
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.78f),
+                            glass.accentPrimary.copy(alpha = 0.65f),
+                            glass.accentSecondary.copy(alpha = 0.45f),
+                            Color.White.copy(alpha = 0.35f)
+                        )
+                    )
+                } else {
+                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.35f)))
+                },
+                shape = RoundedCornerShape(999.dp)
+            )
             .clickable(
                 enabled = enabled && !loading,
                 interactionSource = interactionSource,
@@ -1036,6 +1278,7 @@ fun <T> GlassDropdownSelector(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassColors.current
+    val isWaterRipple = LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE
     val triggerHaptic = rememberSafeHaptic()
     var expanded by remember { mutableStateOf(false) }
 
@@ -1046,9 +1289,38 @@ fun <T> GlassDropdownSelector(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(glass.elevatedSurface.copy(alpha = 0.72f))
-                .waterDropletRipple(enabled = true)
-                .border(1.dp, glass.glassBorder, RoundedCornerShape(18.dp))
+                .background(
+                    if (isWaterRipple) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.14f),
+                                glass.elevatedSurface.copy(alpha = 0.56f)
+                            )
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                glass.elevatedSurface.copy(alpha = 0.72f),
+                                glass.elevatedSurface.copy(alpha = 0.72f)
+                            )
+                        )
+                    }
+                )
+                .border(
+                    1.dp,
+                    if (isWaterRipple) {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.52f),
+                                glass.accentPrimary.copy(alpha = 0.36f),
+                                Color.White.copy(alpha = 0.16f)
+                            )
+                        )
+                    } else {
+                        Brush.linearGradient(listOf(glass.glassBorder, glass.glassBorder))
+                    },
+                    RoundedCornerShape(18.dp)
+                )
                 .clickable {
                     triggerHaptic(HapticFeedbackType.TextHandleMove)
                     expanded = true
@@ -1203,17 +1475,38 @@ fun LiquidBrandingFooter(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(
-                    if (glass.isDark) Color(0x660E1834) else Color(0xB8FFFFFF)
+                    if (LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                Color(0x420A1628)
+                            )
+                        )
+                    } else {
+                        val flat = if (glass.isDark) Color(0x660E1834) else Color(0xB8FFFFFF)
+                        Brush.verticalGradient(listOf(flat, flat))
+                    }
                 )
                 .border(
                     1.dp,
-                    Brush.horizontalGradient(
-                        listOf(
-                            glass.accentPrimary.copy(alpha = 0.45f),
-                            glass.glassBorder,
-                            glass.accentSecondary.copy(alpha = 0.45f)
+                    if (LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE) {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.60f),
+                                glass.accentPrimary.copy(alpha = 0.48f),
+                                glass.accentSecondary.copy(alpha = 0.36f),
+                                Color.White.copy(alpha = 0.38f)
+                            )
                         )
-                    ),
+                    } else {
+                        Brush.horizontalGradient(
+                            listOf(
+                                glass.accentPrimary.copy(alpha = 0.45f),
+                                glass.glassBorder,
+                                glass.accentSecondary.copy(alpha = 0.45f)
+                            )
+                        )
+                    },
                     RoundedCornerShape(999.dp)
                 )
                 .padding(
@@ -1307,8 +1600,32 @@ fun DynamicGlassToast(
             modifier = Modifier
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(LocalGlassColors.current.baseBg.copy(alpha = 0.94f))
-                .border(1.dp, accent.copy(alpha = 0.58f), RoundedCornerShape(999.dp))
+                .background(
+                    if (LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xCC182840),
+                                Color(0xDE08101C)
+                            )
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                LocalGlassColors.current.baseBg.copy(alpha = 0.94f),
+                                LocalGlassColors.current.baseBg.copy(alpha = 0.94f)
+                            )
+                        )
+                    }
+                )
+                .border(
+                    1.dp,
+                    if (LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE) {
+                        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.65f), accent.copy(alpha = 0.65f)))
+                    } else {
+                        Brush.linearGradient(listOf(accent.copy(alpha = 0.58f), accent.copy(alpha = 0.58f)))
+                    },
+                    RoundedCornerShape(999.dp)
+                )
                 .clickable { onDismiss() }
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
@@ -1417,8 +1734,8 @@ fun GlassFloatingNavBar(
         when {
             isWaterRipple -> Brush.verticalGradient(
                 colors = listOf(
-                    Color(0xCF141B27),
-                    Color(0xE6090D15)
+                    Color(0x5E16253A),
+                    Color(0x8208101C)
                 )
             )
             isObsidianClear -> Brush.verticalGradient(
@@ -1446,17 +1763,61 @@ fun GlassFloatingNavBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(30.dp))
+                .clip(RoundedCornerShape(32.dp))
                 .background(navBgBrush)
+                .then(
+                    if (isWaterRipple) {
+                        Modifier.drawBehind {
+                            val r = 32.dp.toPx()
+                            // Upper crystal dome sheen across the floating dock
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
+                                    startY = 0f,
+                                    endY = size.height * 0.44f
+                                ),
+                                size = Size(size.width, size.height * 0.44f),
+                                cornerRadius = CornerRadius(r, r)
+                            )
+                            // Crisp top optical specular ridge
+                            drawLine(
+                                brush = Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = 0.78f),
+                                        glass.accentPrimary.copy(alpha = 0.45f),
+                                        Color.White.copy(alpha = 0.62f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                start = Offset(r, 1.2f),
+                                end = Offset((size.width - r).coerceAtLeast(r), 1.2f),
+                                strokeWidth = 1.8f
+                            )
+                        }
+                    } else Modifier
+                )
                 .border(
-                    1.dp,
-                    Brush.verticalGradient(
-                        listOf(
-                            glass.specularHighlight,
-                            glass.glassBorder
+                    width = if (isWaterRipple) 1.15.dp else 1.dp,
+                    brush = if (isWaterRipple) {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.74f),
+                                glass.accentPrimary.copy(alpha = 0.42f),
+                                Color.White.copy(alpha = 0.16f),
+                                glass.accentSecondary.copy(alpha = 0.34f),
+                                Color.White.copy(alpha = 0.46f)
+                            )
                         )
-                    ),
-                    RoundedCornerShape(30.dp)
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                glass.specularHighlight,
+                                glass.glassBorder
+                            )
+                        )
+                    },
+                    shape = RoundedCornerShape(32.dp)
                 )
                 .padding(horizontal = 6.dp, vertical = 7.dp)
         ) {
@@ -1472,36 +1833,36 @@ fun GlassFloatingNavBar(
                 val cr = CornerRadius(22.dp.toPx(), 22.dp.toPx())
 
                 if (isWaterRipple) {
-                    // Apple-inspired Optical Morphing Liquid Glass Lens with Chromatic Specular Rim
-                    val lensW = (slotW * (0.94f + liquidStretch * 0.28f)).coerceAtMost(size.width)
-                    val lensH = size.height * (1f - liquidStretch * 0.06f)
+                    // Apple iOS 26 3D Morphing Optical Liquid Glass Lens Bubble
+                    val lensW = (slotW * (0.96f + liquidStretch * 0.30f)).coerceAtMost(size.width)
+                    val lensH = size.height * (1f - liquidStretch * 0.05f)
                     val lensLeft = (centerX - lensW / 2f).coerceIn(0f, (size.width - lensW).coerceAtLeast(0f))
                     val lensTop = (size.height - lensH) / 2f
                     val lensCr = CornerRadius(24.dp.toPx(), 24.dp.toPx())
 
-                    // Subtle underwater refraction glow behind lens
+                    // Luminous underwater caustic glow beneath the glass bubble
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                glass.accentPrimary.copy(alpha = 0.24f),
-                                glass.accentSecondary.copy(alpha = 0.10f),
+                                glass.accentPrimary.copy(alpha = 0.34f),
+                                glass.accentSecondary.copy(alpha = 0.14f),
                                 Color.Transparent
                             ),
-                            center = Offset(lensLeft + lensW * 0.5f, lensTop + lensH * 0.55f),
-                            radius = lensW * 0.72f
+                            center = Offset(lensLeft + lensW * 0.5f, lensTop + lensH * 0.62f),
+                            radius = lensW * 0.78f
                         ),
                         topLeft = Offset(lensLeft, lensTop),
                         size = Size(lensW, lensH),
                         cornerRadius = lensCr
                     )
 
-                    // Translucent optical glass dome body
+                    // Crystal-clear optical glass dome fill
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.20f),
-                                glass.accentPrimary.copy(alpha = 0.14f),
-                                Color.White.copy(alpha = 0.06f)
+                                Color.White.copy(alpha = 0.30f),
+                                glass.accentPrimary.copy(alpha = 0.18f),
+                                Color.White.copy(alpha = 0.08f)
                             ),
                             startY = lensTop,
                             endY = lensTop + lensH
@@ -1511,26 +1872,42 @@ fun GlassFloatingNavBar(
                         cornerRadius = lensCr
                     )
 
-                    // Crisp curved upper optical specular reflection
+                    // Crisp curved upper optical specular reflection dome
                     drawRoundRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.44f), Color.Transparent),
+                            colors = listOf(Color.White.copy(alpha = 0.58f), Color.Transparent),
                             startY = lensTop,
-                            endY = lensTop + lensH * 0.40f
+                            endY = lensTop + lensH * 0.38f
                         ),
                         topLeft = Offset(lensLeft + 3f, lensTop + 1.5f),
-                        size = Size((lensW - 6f).coerceAtLeast(0f), lensH * 0.40f),
+                        size = Size((lensW - 6f).coerceAtLeast(0f), lensH * 0.38f),
                         cornerRadius = lensCr
                     )
 
-                    // Subtle chromatic edge dispersion rim (cyan + violet + silver)
+                    // Bottom optical bounce caustic line inside lens
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                glass.accentPrimary.copy(alpha = 0.65f),
+                                Color.White.copy(alpha = 0.62f),
+                                glass.accentSecondary.copy(alpha = 0.45f),
+                                Color.Transparent
+                            )
+                        ),
+                        start = Offset(lensLeft + 16.dp.toPx(), lensTop + lensH - 1.5f),
+                        end = Offset((lensLeft + lensW - 16.dp.toPx()).coerceAtLeast(lensLeft + 16.dp.toPx()), lensTop + lensH - 1.5f),
+                        strokeWidth = 2.0f
+                    )
+
+                    // Prismatic chromatic edge refraction rim (pure white -> cyan -> violet -> silver)
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.76f),
-                                glass.accentPrimary.copy(alpha = 0.64f),
-                                glass.accentSecondary.copy(alpha = 0.44f),
-                                Color.White.copy(alpha = 0.52f)
+                                Color.White.copy(alpha = 0.90f),
+                                glass.accentPrimary.copy(alpha = 0.72f),
+                                glass.accentSecondary.copy(alpha = 0.54f),
+                                Color.White.copy(alpha = 0.68f)
                             ),
                             start = Offset(lensLeft, lensTop),
                             end = Offset(lensLeft + lensW, lensTop + lensH)
@@ -1538,7 +1915,7 @@ fun GlassFloatingNavBar(
                         topLeft = Offset(lensLeft, lensTop),
                         size = Size(lensW, lensH),
                         cornerRadius = lensCr,
-                        style = Stroke(width = 1.25.dp.toPx())
+                        style = Stroke(width = 1.35.dp.toPx())
                     )
                 } else if (isObsidianClear) {
                     // WWDC Liquid Clear Morphing Glass Lens over Matte Obsidian Dock

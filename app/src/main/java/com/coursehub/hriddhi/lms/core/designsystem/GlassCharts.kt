@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.coursehub.hriddhi.lms.core.preferences.GlassUiStyle
 import kotlin.math.abs
 
 @Composable
@@ -137,9 +138,35 @@ fun WeeklyActivityBarChart(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(glass.elevatedSurface.copy(alpha = 0.55f))
-                .border(1.dp, glass.glassBorder, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                glass.elevatedSurface.copy(alpha = 0.42f)
+                            )
+                        )
+                    } else {
+                        val c = glass.elevatedSurface.copy(alpha = 0.55f)
+                        Brush.verticalGradient(listOf(c, c))
+                    }
+                )
+                .border(
+                    1.dp,
+                    if (LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE) {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.56f),
+                                glass.accentPrimary.copy(alpha = 0.36f),
+                                Color.White.copy(alpha = 0.22f)
+                            )
+                        )
+                    } else {
+                        Brush.linearGradient(listOf(glass.glassBorder, glass.glassBorder))
+                    },
+                    RoundedCornerShape(14.dp)
+                )
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             Text(
@@ -263,9 +290,35 @@ fun EnrollmentGrowthLineChart(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(glass.elevatedSurface.copy(alpha = 0.55f))
-                .border(1.dp, glass.glassBorder, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                glass.elevatedSurface.copy(alpha = 0.42f)
+                            )
+                        )
+                    } else {
+                        val c = glass.elevatedSurface.copy(alpha = 0.55f)
+                        Brush.verticalGradient(listOf(c, c))
+                    }
+                )
+                .border(
+                    1.dp,
+                    if (LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE) {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.56f),
+                                glass.accentPrimary.copy(alpha = 0.36f),
+                                Color.White.copy(alpha = 0.22f)
+                            )
+                        )
+                    } else {
+                        Brush.linearGradient(listOf(glass.glassBorder, glass.glassBorder))
+                    },
+                    RoundedCornerShape(14.dp)
+                )
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             val countVal = safePoints[clampedIdx].toInt()
