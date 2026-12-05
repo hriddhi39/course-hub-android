@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -78,6 +79,15 @@ private data class ServerUpdateCheckResponse(
     val isMandatory: Boolean = false,
     val mandatoryReason: String? = null,
     val release: ServerReleaseDto? = null
+)
+
+@Serializable
+private data class UpdateEventReportDto(
+    val platform: String = "android",
+    val event: String,
+    val installedVersion: String,
+    val installedBuild: Int,
+    val error: String? = null
 )
 
 sealed interface UpdateDownloadState {
@@ -147,18 +157,15 @@ class AppUpdateManager @Inject constructor(
             val base = AppConfig.apiBaseUrl
             if (!base.startsWith("https://")) return@runCatching
             val (installedCode, installedName) = getVerifiedInstalledVersion()
-            val escapedErr = errorDetail?.replace("\", "\\")?.replace(""", "\"")
-            val payload = buildString {
-                append("{")
-                append(""platform":"android",")
-                append(""event":"$event",")
-                append(""installedVersion":"$installedName",")
-                append(""installedBuild":$installedCode")
-                if (!escapedErr.isNullOrBlank()) {
-                    append(","error":"$escapedErr"")
-                }
-                append("}")
-            }
+            val payload = json.encodeToString(
+                UpdateEventReportDto(
+                    platform = "android",
+                    event = event,
+                    installedVersion = installedName,
+                    installedBuild = installedCode,
+                    error = errorDetail?.takeIf { it.isNotBlank() }
+                )
+            )
             val req = Request.Builder()
                 .url("${base}api/updates/check")
                 .header("User-Agent", "CourseHub-Android/$installedName")
