@@ -53,6 +53,9 @@ class SettingsViewModel @Inject constructor(
     private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
     val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
 
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
     private val _downloadState = MutableStateFlow<UpdateDownloadState?>(null)
     val downloadState: StateFlow<UpdateDownloadState?> = _downloadState.asStateFlow()
 
@@ -125,10 +128,18 @@ class SettingsViewModel @Inject constructor(
                     _availableUpdate.value = info
                     if (info != null) {
                         _updateMessage.value = "Update v${info.versionName} found!" to false
-                    } else if (!silentIfUpToDate) {
-                        val msg = "You are already on the latest version (v${AppConfig.versionName})."
-                        _updateMessage.value = msg to false
-                        authRepository.emitToast(msg)
+                        if (info.isMandatory || !silentIfUpToDate) {
+                            _showUpdateDialog.value = true
+                        }
+                    } else {
+                        _showUpdateDialog.value = false
+                        _downloadState.value = null
+                        updateManager.reportUpdateEvent("verify_installed")
+                        if (!silentIfUpToDate) {
+                            val msg = "You are already on the latest version (v${AppConfig.versionName})."
+                            _updateMessage.value = msg to false
+                            authRepository.emitToast(msg)
+                        }
                     }
                 }
                 .onFailure { e ->
@@ -142,18 +153,31 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun openUpdateDialog() {
+        if (_availableUpdate.value != null) {
+            _showUpdateDialog.value = true
+        }
+    }
+
     fun startUpdateDownload(update: AppUpdateInfo) {
         viewModelScope.launch {
+            updateManager.reportUpdateEvent("downloading")
             updateManager.downloadAndVerifyApk(update).collect { st ->
                 _downloadState.value = st
+                if (st is UpdateDownloadState.Error) {
+                    updateManager.reportUpdateEvent("failed", st.message)
+                }
             }
         }
     }
 
+    /**
+     * In Normal Update mode, hides the modal dialog ONLY — NEVER clears `_availableUpdate`,
+     * so the persistent Update Now notification bar remains visible across navigation until verified!
+     */
     fun dismissOptionalUpdate() {
         if (_availableUpdate.value?.isMandatory != true) {
-            _availableUpdate.value = null
-            _downloadState.value = null
+            _showUpdateDialog.value = false
         }
     }
 
@@ -511,4 +535,163 @@ fun AppUpdateDialog(
             }
         }
     )
+}
+
+
+@Composable
+fun PersistentUpdateBar(
+    update: AppUpdateInfo,
+    onUpdateNowClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val glass = LocalGlassColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(glass.baseBg.copy(alpha = 0.94f))
+            .border(1.dp, glass.accentPrimary.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .clickable { onUpdateNowClick() }
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = "Update available",
+                tint = glass.accentPrimary
+            )
+            Column {
+                Text(
+                    text = "Update Available • v${update.versionName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = glass.textPrimary
+                )
+                Text(
+                    text = "Tap Update Now to download & verify",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary
+                )
+            }
+        }
+        Button(
+            onClick = onUpdateNowClick,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            Text("Update Now")
+        }
+    }
+}
+
+@Composable
+fun MandatoryUpdateBlockingScreen(
+    update: AppUpdateInfo,
+    downloadState: UpdateDownloadState?,
+    updateManager: AppUpdateManager,
+    onDownload: () -> Unit,
+    onRecheck: () -> Unit
+) {
+    val context = LocalContext.current
+    val glass = LocalGlassColors.current
+
+    LiquidAmbientBackground {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize().padding(20.dp)
+        ) {
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = CourseHubPalette.AuroraCoral
+                        )
+                        Text(
+                            text = "Mandatory Update • v${update.versionName}",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = glass.textPrimary
+                        )
+                    }
+                    GlassBadge("REQUIRED TO CONTINUE", CourseHubPalette.AuroraCoral)
+                    Text(
+                        text = update.mandatoryReason
+                            ?: "A critical update is required before continuing to use Course Hub.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CourseHubPalette.AuroraAmber
+                    )
+                    Text(
+                        text = "Installed: v${AppConfig.versionName} (Build ${AppConfig.versionCode}) → Required: v${update.versionName} (Build ${update.versionCode})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
+                    Text(
+                        text = update.releaseNotes,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glass.textPrimary
+                    )
+
+                    when (val st = downloadState) {
+                        is UpdateDownloadState.Downloading -> {
+                            Text("Downloading verified APK... ${st.percent}%", color = glass.accentPrimary)
+                            LinearProgressIndicator(
+                                progress = { st.percent / 100f },
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+                            )
+                        }
+                        UpdateDownloadState.Verifying -> {
+                            Text("Verifying SHA-256 checksum & signing certificate...", color = glass.accentPrimary)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        is UpdateDownloadState.ReadyToInstall -> {
+                            Text("Verified ✓ Tap Install Update below.", color = CourseHubPalette.AuroraLime)
+                            PearlPrimaryButton(
+                                text = "Install Update",
+                                onClick = {
+                                    if (!updateManager.canInstallPackages()) {
+                                        context.startActivity(updateManager.createInstallPermissionIntent())
+                                    } else {
+                                        context.startActivity(updateManager.createInstallApkIntent(st.apkFile))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        is UpdateDownloadState.Error -> {
+                            Text(st.message, color = CourseHubPalette.AuroraCoral, style = MaterialTheme.typography.bodyMedium)
+                            PearlPrimaryButton(
+                                text = "Retry Download",
+                                onClick = onDownload,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        null -> {
+                            PearlPrimaryButton(
+                                text = "Update Now",
+                                onClick = onDownload,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onRecheck,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Check Connection / Verify Version", color = glass.textPrimary)
+                    }
+                }
+            }
+        }
+    }
 }

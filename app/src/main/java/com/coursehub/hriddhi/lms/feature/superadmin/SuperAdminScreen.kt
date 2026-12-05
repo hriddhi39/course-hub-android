@@ -1,10 +1,21 @@
 package com.coursehub.hriddhi.lms.feature.superadmin
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -145,6 +156,7 @@ fun SuperAdminScreen(
     var selectedUser by remember(state.students) { mutableStateOf(state.students.firstOrNull()) }
     var selectedRole by remember { mutableStateOf("admin") }
     val rolesList = listOf("admin", "course_manager", "moderator", "support_staff", "super_admin")
+    var pendingRevoke by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (userId, userName, role)
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -228,14 +240,17 @@ fun SuperAdminScreen(
                         label = "Select User",
                         items = state.students,
                         selectedItem = selectedUser,
-                        itemLabel = { "${it.fullName.ifBlank { "User" }} • ID:${it.id.take(8).uppercase()} (${it.email})" },
+                        itemLabel = {
+                            val roleTag = it.roles.joinToString(", ")
+                            "${it.fullName.ifBlank { "User" }} • ID:${it.id.take(8).uppercase()} [$roleTag]"
+                        },
                         onSelect = { selectedUser = it }
                     )
                     GlassDropdownSelector(
                         label = "Select Role",
                         items = rolesList,
                         selectedItem = selectedRole,
-                        itemLabel = { it.uppercase() },
+                        itemLabel = { it.replace("_", " ").uppercase() },
                         onSelect = { selectedRole = it }
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -246,10 +261,110 @@ fun SuperAdminScreen(
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedButton(
-                            onClick = { viewModel.updateRole(selectedUser?.id.orEmpty(), selectedRole, "remove") },
+                            enabled = selectedRole != "super_admin",
+                            onClick = {
+                                val u = selectedUser
+                                if (u != null && selectedRole != "super_admin") {
+                                    pendingRevoke = Triple(u.id, u.fullName.ifBlank { u.email }, selectedRole)
+                                }
+                            },
                             modifier = Modifier.weight(1f).height(52.dp)
                         ) {
                             Text("Revoke", color = CourseHubPalette.AuroraCoral)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val staffHolders = state.students.filter { st ->
+                st.roles.any { it.lowercase() in rolesList }
+            }
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Current Staff & Role Holders (${staffHolders.size})",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = glass.textPrimary
+                    )
+                    Text(
+                        "Tap the × icon on any role badge to remove that position.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
+                    if (staffHolders.isEmpty()) {
+                        Text("No staff role holders found.", color = glass.textSecondary)
+                    } else {
+                        staffHolders.forEach { st ->
+                            val staffRoles = st.roles.filter { it.lowercase() in rolesList }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(glass.elevatedSurface)
+                                    .border(1.dp, glass.glassBorder, RoundedCornerShape(16.dp))
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    st.fullName.ifBlank { st.email },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = glass.textPrimary
+                                )
+                                Text(
+                                    "${st.email} • ID:${st.id.take(8).uppercase()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.textSecondary
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(staffRoles) { role ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(
+                                                    if (role.equals("super_admin", ignoreCase = true))
+                                                        CourseHubPalette.AuroraAmber.copy(alpha = 0.20f)
+                                                    else CourseHubPalette.AuroraViolet.copy(alpha = 0.22f)
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (role.equals("super_admin", ignoreCase = true))
+                                                        CourseHubPalette.AuroraAmber.copy(alpha = 0.5f)
+                                                    else CourseHubPalette.AuroraViolet.copy(alpha = 0.5f),
+                                                    RoundedCornerShape(999.dp)
+                                                )
+                                                .then(
+                                                    if (!role.equals("super_admin", ignoreCase = true)) {
+                                                        Modifier.clickable {
+                                                            pendingRevoke = Triple(st.id, st.fullName.ifBlank { st.email }, role)
+                                                        }
+                                                    } else Modifier
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = if (role.equals("super_admin", ignoreCase = true))
+                                                    "SUPER ADMIN (PROTECTED)"
+                                                else role.replace("_", " ").uppercase(),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = glass.textPrimary
+                                            )
+                                            if (!role.equals("super_admin", ignoreCase = true)) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Remove $role",
+                                                    tint = CourseHubPalette.AuroraCoral,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -288,6 +403,52 @@ fun SuperAdminScreen(
         item {
             LiquidBrandingFooter(compact = true)
         }
+    }
+
+    pendingRevoke?.let { (userId, userName, role) ->
+        AlertDialog(
+            onDismissRequest = { pendingRevoke = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = CourseHubPalette.AuroraCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "Remove Staff Position?",
+                    color = glass.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to remove '${role.replace("_", " ").uppercase()}' from $userName?",
+                    color = glass.textSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRevoke = null
+                        viewModel.updateRole(userId, role, "remove")
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CourseHubPalette.AuroraCoral,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Yes, Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRevoke = null }) {
+                    Text("Cancel", color = glass.textSecondary)
+                }
+            },
+            containerColor = glass.baseBg
+        )
     }
 }
 

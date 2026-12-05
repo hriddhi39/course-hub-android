@@ -339,6 +339,23 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    fun updateUserRole(userId: String, role: String, mode: String) {
+        if (userId.isBlank() || role.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, error = null) }
+            adminRepository.updateUserRole(userId, role, mode)
+                .onSuccess {
+                    val msg = if (mode == "remove") "Role '$role' removed." else "Role '$role' assigned."
+                    _uiState.update { it.copy(isSaving = false, feedback = msg) }
+                    authRepository.emitToast(msg)
+                    refreshAll()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isSaving = false, error = e.message ?: "Role update failed") }
+                }
+        }
+    }
+
     fun saveEnrollment(
         userId: String,
         courseId: String,
@@ -939,7 +956,10 @@ fun AdminControlCenterScreen(
         buildList {
             if (activeSession.canViewAnalytics) add("Analytics")
             if (activeSession.canViewLiveActivity) add("Live Activity")
-            if (activeSession.canViewStudents) add("Students")
+            if (activeSession.canViewStudents) {
+                add("Students")
+                add("Staff")
+            }
             if (activeSession.canViewEnrollments) add("Enrollments")
             if (activeSession.canManageCourses) add("Courses & Videos")
             if (activeSession.canManageDocuments) add("PDF & DOCX Vault")
@@ -972,7 +992,11 @@ fun AdminControlCenterScreen(
     var courseSearchQuery by remember { mutableStateOf("") }
     var showCourseSearch by remember { mutableStateOf(false) }
     var studentSearchQuery by remember { mutableStateOf("") }
+    var studentAccountFilter by remember { mutableStateOf("All") }
+    var staffSearchQuery by remember { mutableStateOf("") }
+    var staffRoleFilter by remember { mutableStateOf("all") }
     var liveFilter by remember { mutableStateOf("All") }
+    var pendingConfirm by remember { mutableStateOf<PendingConfirmAction?>(null) }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
@@ -1054,6 +1078,7 @@ fun AdminControlCenterScreen(
                     val label = when {
                         tab == "Inbox" && totalUnread > 0 -> "Inbox ($totalUnread)"
                         tab == "Live Activity" && onlineCount > 0 -> "Live ($onlineCount)"
+                        tab == "Staff" -> "Staff (${state.students.count { it.isStaffAccount() }})"
                         else -> tab
                     }
                     val selected = activeTab == tab
@@ -1384,20 +1409,52 @@ fun AdminControlCenterScreen(
                         leadingIcon = Icons.Rounded.Search
                     )
                 }
+                item {
+                    val staffTotal = state.students.count { it.isStaffAccount() }
+                    val studentOnlyTotal = state.students.size - staffTotal
+                    val filterOptions = listOf(
+                        "All" to "All (${state.students.size})",
+                        "Students" to "Students Only ($studentOnlyTotal)",
+                        "Staff" to "Staff Only ($staffTotal)"
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(filterOptions) { (key, label) ->
+                            val selected = studentAccountFilter == key
+                            GlassBadge(
+                                text = label,
+                                color = if (selected) glass.accentPrimary else glass.textSecondary,
+                                modifier = Modifier.clickable {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    studentAccountFilter = key
+                                }
+                            )
+                        }
+                    }
+                }
                 val filteredStudents = state.students.filter { st ->
-                    val q = studentSearchQuery.trim()
-                    if (q.isBlank()) true
+                    val matchesType = when (studentAccountFilter) {
+                        "Staff" -> st.isStaffAccount()
+                        "Students" -> !st.isStaffAccount()
+                        else -> true
+                    }
+                    if (!matchesType) false
                     else {
-                        val shortId = st.id.take(8)
-                        st.fullName.contains(q, ignoreCase = true) ||
-                            st.email.contains(q, ignoreCase = true) ||
-                            shortId.contains(q.removePrefix("ID:").removePrefix("id:"), ignoreCase = true) ||
-                            st.id.contains(q, ignoreCase = true)
+                        val q = studentSearchQuery.trim()
+                        if (q.isBlank()) true
+                        else {
+                            val shortId = st.id.take(8)
+                            st.fullName.contains(q, ignoreCase = true) ||
+                                st.email.contains(q, ignoreCase = true) ||
+                                shortId.contains(q.removePrefix("ID:").removePrefix("id:"), ignoreCase = true) ||
+                                st.id.contains(q, ignoreCase = true) ||
+                                st.roles.any { it.contains(q, ignoreCase = true) }
+                        }
                     }
                 }
                 items(filteredStudents, key = { it.id }) { st ->
                     val suspended = st.status == "suspended"
                     val studentShortId = "ID:${st.id.take(8).uppercase()}"
+                    val displayRoles = st.roles.ifEmpty { listOf("student") }
                     LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -1425,10 +1482,71 @@ fun AdminControlCenterScreen(
                                     if (suspended) CourseHubPalette.AuroraCoral else CourseHubPalette.AuroraLime
                                 )
                             }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(displayRoles) { role ->
+                                    val isPriv = role.lowercase() in STAFF_ROLE_KEYS
+                                    val canRem = activeSession.isSuperAdmin && isPriv && !role.equals("super_admin", ignoreCase = true)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(
+                                                if (isPriv) CourseHubPalette.AuroraViolet.copy(alpha = 0.22f)
+                                                else glass.accentPrimary.copy(alpha = 0.14f)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isPriv) CourseHubPalette.AuroraViolet.copy(alpha = 0.45f)
+                                                else glass.glassBorder,
+                                                RoundedCornerShape(999.dp)
+                                            )
+                                            .then(
+                                                if (canRem) {
+                                                    Modifier.clickable {
+                                                        pendingConfirm = PendingConfirmAction(
+                                                            title = "Remove Staff Role?",
+                                                            message = "Remove '${role.toReadableRoleName()}' position from ${st.fullName.ifBlank { st.email }}?",
+                                                            confirmLabel = "Remove Role",
+                                                            onConfirm = { viewModel.updateUserRole(st.id, role, "remove") }
+                                                        )
+                                                    }
+                                                } else Modifier
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = role.toReadableRoleName(),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isPriv) CourseHubPalette.AuroraViolet else glass.textSecondary
+                                        )
+                                        if (canRem) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove $role",
+                                                tint = CourseHubPalette.AuroraCoral,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (activeSession.canSuspendStudent) {
+                                if (activeSession.canSuspendStudent && !st.roles.any { it.equals("super_admin", ignoreCase = true) }) {
                                     item {
-                                        TextButton(onClick = { viewModel.toggleSuspendStudent(st.id, suspended) }) {
+                                        TextButton(onClick = {
+                                            if (suspended) {
+                                                viewModel.toggleSuspendStudent(st.id, true)
+                                            } else {
+                                                pendingConfirm = PendingConfirmAction(
+                                                    title = "Suspend Account?",
+                                                    message = "Suspend ${st.fullName.ifBlank { st.email }}? They will immediately lose access.",
+                                                    confirmLabel = "Suspend",
+                                                    onConfirm = { viewModel.toggleSuspendStudent(st.id, false) }
+                                                )
+                                            }
+                                        }) {
                                             Text(
                                                 if (suspended) "Activate" else "Suspend",
                                                 color = if (suspended) CourseHubPalette.AuroraLime else CourseHubPalette.AuroraCoral
@@ -1450,10 +1568,199 @@ fun AdminControlCenterScreen(
                                         }
                                     }
                                 }
-                                if (activeSession.canDeleteStudent) {
+                                if (activeSession.canDeleteStudent && !st.roles.any { it.equals("super_admin", ignoreCase = true) }) {
                                     item {
-                                        TextButton(onClick = { viewModel.deleteStudent(st.id) }) {
+                                        TextButton(onClick = {
+                                            pendingConfirm = PendingConfirmAction(
+                                                title = "Delete Account Permanently?",
+                                                message = "Permanently delete ${st.fullName.ifBlank { st.email }}? All enrollments and progress will be removed and cannot be undone.",
+                                                confirmLabel = "Delete Account",
+                                                onConfirm = { viewModel.deleteStudent(st.id) }
+                                            )
+                                        }) {
                                             Text("Delete", color = CourseHubPalette.AuroraCoral)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            "Staff" -> {
+                val allStaff = state.students.filter { it.isStaffAccount() }
+                item {
+                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Staff Accounts (${allStaff.size})", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                    Text(
+                                        if (activeSession.isSuperAdmin) "Tap any role badge's × icon to remove that position."
+                                        else "View all administrative & staff role holders.",
+                                        fontSize = 12.sp,
+                                        color = glass.textSecondary
+                                    )
+                                }
+                                if (activeSession.isSuperAdmin) {
+                                    GlassBadge(
+                                        text = "+ Assign Role",
+                                        color = CourseHubPalette.AuroraViolet,
+                                        modifier = Modifier.clickable {
+                                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                            onOpenSuperAdmin()
+                                        }
+                                    )
+                                }
+                            }
+                            GlassTextField(
+                                value = staffSearchQuery,
+                                onValueChange = { staffSearchQuery = it },
+                                label = "Search Staff by Name, Email, ID, or Role",
+                                placeholder = "e.g. admin, moderator",
+                                leadingIcon = Icons.Rounded.Search
+                            )
+                            val roleChips = listOf("all" to "All (${allStaff.size})") +
+                                STAFF_ROLE_KEYS.map { rk ->
+                                    rk to "${rk.toReadableRoleName()} (${allStaff.count { u -> u.roles.any { r -> r.equals(rk, ignoreCase = true) } }})"
+                                }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(roleChips) { (rk, label) ->
+                                    val selected = staffRoleFilter == rk
+                                    GlassBadge(
+                                        text = label,
+                                        color = if (selected) CourseHubPalette.AuroraViolet else glass.textSecondary,
+                                        modifier = Modifier.clickable {
+                                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                            staffRoleFilter = rk
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                val filteredStaff = allStaff.filter { st ->
+                    val matchesRole = staffRoleFilter == "all" || st.roles.any { it.equals(staffRoleFilter, ignoreCase = true) }
+                    if (!matchesRole) false
+                    else {
+                        val q = staffSearchQuery.trim()
+                        if (q.isBlank()) true
+                        else {
+                            st.fullName.contains(q, ignoreCase = true) ||
+                                st.email.contains(q, ignoreCase = true) ||
+                                st.id.take(8).contains(q.removePrefix("ID:").removePrefix("id:"), ignoreCase = true) ||
+                                st.roles.any { it.contains(q, ignoreCase = true) }
+                        }
+                    }
+                }
+                if (filteredStaff.isEmpty()) {
+                    item {
+                        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Text("No staff accounts match your filter.", color = glass.textSecondary)
+                        }
+                    }
+                } else {
+                    items(filteredStaff, key = { "staff_${it.id}" }) { st ->
+                        val suspended = st.status == "suspended"
+                        val staffRoles = st.roles.filter { it.lowercase() in STAFF_ROLE_KEYS }
+                        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(st.fullName.ifBlank { st.email }, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                        Text(st.email, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        GlassBadge("ID:${st.id.take(8).uppercase()}", glass.accentPrimary)
+                                    }
+                                    GlassBadge(
+                                        st.status.uppercase(),
+                                        if (suspended) CourseHubPalette.AuroraCoral else CourseHubPalette.AuroraLime
+                                    )
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(staffRoles) { role ->
+                                        val canRemove = activeSession.isSuperAdmin && !role.equals("super_admin", ignoreCase = true)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(CourseHubPalette.AuroraViolet.copy(alpha = 0.22f))
+                                                .border(1.dp, CourseHubPalette.AuroraViolet.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                                .then(
+                                                    if (canRemove) {
+                                                        Modifier.clickable {
+                                                            pendingConfirm = PendingConfirmAction(
+                                                                title = "Remove Staff Position?",
+                                                                message = "Are you sure you want to remove '${role.toReadableRoleName()}' from ${st.fullName.ifBlank { st.email }}?",
+                                                                confirmLabel = "Yes, Remove",
+                                                                onConfirm = { viewModel.updateUserRole(st.id, role, "remove") }
+                                                            )
+                                                        }
+                                                    } else Modifier
+                                                )
+                                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = role.toReadableRoleName(),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = glass.textPrimary
+                                            )
+                                            if (canRemove) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Remove $role",
+                                                    tint = CourseHubPalette.AuroraCoral,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (activeSession.canSuspendStudent) {
+                                        item {
+                                            TextButton(onClick = {
+                                                if (suspended) {
+                                                    viewModel.toggleSuspendStudent(st.id, true)
+                                                } else {
+                                                    pendingConfirm = PendingConfirmAction(
+                                                        title = "Suspend Staff Account?",
+                                                        message = "Are you sure you want to suspend ${st.fullName.ifBlank { st.email }}? They will immediately lose access.",
+                                                        confirmLabel = "Yes, Suspend",
+                                                        onConfirm = { viewModel.toggleSuspendStudent(st.id, false) }
+                                                    )
+                                                }
+                                            }) {
+                                                Text(
+                                                    if (suspended) "Activate" else "Suspend",
+                                                    color = if (suspended) CourseHubPalette.AuroraLime else CourseHubPalette.AuroraCoral
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (activeSession.canResetStudentPassword) {
+                                        item {
+                                            TextButton(onClick = { resetTargetStudent = st; resetTempPass = "" }) {
+                                                Text("Reset Pass", color = glass.accentPrimary)
+                                            }
+                                        }
+                                    }
+                                    if (activeSession.canKillStudentSessions) {
+                                        item {
+                                            TextButton(onClick = { viewModel.terminateSessions(st.id) }) {
+                                                Text("Kill Sessions", color = CourseHubPalette.AuroraAmber)
+                                            }
                                         }
                                     }
                                 }
@@ -1519,13 +1826,22 @@ fun AdminControlCenterScreen(
                                 )
                                 OutlinedButton(
                                     onClick = {
-                                        viewModel.saveEnrollment(
-                                            userId = selectedStudent?.id.orEmpty(),
-                                            courseId = selectedCourse?.id.orEmpty(),
-                                            status = "revoked",
-                                            isFreeGrant = false,
-                                            amountText = "0",
-                                            notes = notes
+                                        val stuName = selectedStudent?.fullName?.ifBlank { selectedStudent?.email } ?: "this student"
+                                        val crsTitle = selectedCourse?.title ?: "this course"
+                                        pendingConfirm = PendingConfirmAction(
+                                            title = "Revoke Enrollment?",
+                                            message = "Are you sure you want to revoke '$crsTitle' access for $stuName?",
+                                            confirmLabel = "Yes, Revoke",
+                                            onConfirm = {
+                                                viewModel.saveEnrollment(
+                                                    userId = selectedStudent?.id.orEmpty(),
+                                                    courseId = selectedCourse?.id.orEmpty(),
+                                                    status = "revoked",
+                                                    isFreeGrant = false,
+                                                    amountText = "0",
+                                                    notes = notes
+                                                )
+                                            }
                                         )
                                     },
                                     modifier = Modifier.weight(1f).height(52.dp)
@@ -1565,14 +1881,34 @@ fun AdminControlCenterScreen(
                                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                     TextButton(
                                         onClick = {
-                                            viewModel.saveEnrollment(
-                                                userId = e.userId,
-                                                courseId = e.courseId,
-                                                status = if (isActive) "revoked" else "active",
-                                                isFreeGrant = e.isFreeGrant,
-                                                amountText = e.amountRecorded.toString(),
-                                                notes = e.verificationNotes.orEmpty()
-                                            )
+                                            if (isActive) {
+                                                val stuName = e.profiles?.fullName?.ifBlank { e.profiles.email } ?: e.userId.take(8)
+                                                val crsTitle = e.courses?.title ?: e.courseId.take(8)
+                                                pendingConfirm = PendingConfirmAction(
+                                                    title = "Revoke Course Access?",
+                                                    message = "Are you sure you want to revoke '$crsTitle' for $stuName?",
+                                                    confirmLabel = "Yes, Revoke",
+                                                    onConfirm = {
+                                                        viewModel.saveEnrollment(
+                                                            userId = e.userId,
+                                                            courseId = e.courseId,
+                                                            status = "revoked",
+                                                            isFreeGrant = e.isFreeGrant,
+                                                            amountText = e.amountRecorded.toString(),
+                                                            notes = e.verificationNotes.orEmpty()
+                                                        )
+                                                    }
+                                                )
+                                            } else {
+                                                viewModel.saveEnrollment(
+                                                    userId = e.userId,
+                                                    courseId = e.courseId,
+                                                    status = "active",
+                                                    isFreeGrant = e.isFreeGrant,
+                                                    amountText = e.amountRecorded.toString(),
+                                                    notes = e.verificationNotes.orEmpty()
+                                                )
+                                            }
                                         }
                                     ) {
                                         Text(
@@ -1663,7 +1999,12 @@ fun AdminControlCenterScreen(
                                     IconButton(
                                         onClick = {
                                             triggerHaptic(HapticFeedbackType.LongPress)
-                                            viewModel.deleteCourse(c.id)
+                                            pendingConfirm = PendingConfirmAction(
+                                                title = "Delete Course?",
+                                                message = "Are you sure you want to permanently delete '${c.title}' and all its subjects, chapters, and lectures? This cannot be undone.",
+                                                confirmLabel = "Delete Course",
+                                                onConfirm = { viewModel.deleteCourse(c.id) }
+                                            )
                                         },
                                         modifier = Modifier.size(38.dp)
                                     ) {
@@ -1777,7 +2118,14 @@ fun AdminControlCenterScreen(
                                 Text(doc.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                                 Text("${doc.fileType.uppercase()} • ${doc.category}", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                             }
-                            IconButton(onClick = { viewModel.deleteDocument(doc.id) }) {
+                            IconButton(onClick = {
+                                pendingConfirm = PendingConfirmAction(
+                                    title = "Delete Document?",
+                                    message = "Are you sure you want to permanently delete '${doc.title}'? Students will immediately lose access.",
+                                    confirmLabel = "Delete Document",
+                                    onConfirm = { viewModel.deleteDocument(doc.id) }
+                                )
+                            }) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete document", tint = CourseHubPalette.AuroraCoral)
                             }
                         }
@@ -1917,6 +2265,13 @@ fun AdminControlCenterScreen(
             dismissButton = {
                 TextButton(onClick = { resetTargetStudent = null }) { Text("Cancel") }
             }
+        )
+    }
+
+    pendingConfirm?.let { action ->
+        AdminConfirmActionDialog(
+            action = action,
+            onDismiss = { pendingConfirm = null }
         )
     }
 }
@@ -2107,6 +2462,7 @@ fun AdminCourseCurriculumScreen(
 
     // Step-by-Step Drill-Down Navigation State
     var selectedSubjectId by remember(courseId) { mutableStateOf<String?>(null) }
+    var pendingConfirm by remember { mutableStateOf<PendingConfirmAction?>(null) }
     var selectedChapterId by remember(courseId) { mutableStateOf<String?>(null) }
 
     val activeSubject = remember(courseSubjects, selectedSubjectId) {
@@ -2436,7 +2792,14 @@ fun AdminCourseCurriculumScreen(
                                     }
                                 }
                                 IconButton(
-                                    onClick = { viewModel.deleteLesson(courseId, lesson.id) },
+                                    onClick = {
+                                        pendingConfirm = PendingConfirmAction(
+                                            title = "Delete Lecture?",
+                                            message = "Are you sure you want to permanently delete lecture '${lesson.title}'?",
+                                            confirmLabel = "Delete Lecture",
+                                            onConfirm = { viewModel.deleteLesson(courseId, lesson.id) }
+                                        )
+                                    },
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete lecture", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
@@ -2476,7 +2839,14 @@ fun AdminCourseCurriculumScreen(
                                 )
                                 GlassBadge(doc.fileType.uppercase(), glass.accentPrimary)
                                 IconButton(
-                                    onClick = { viewModel.deleteDocument(doc.id) },
+                                    onClick = {
+                                        pendingConfirm = PendingConfirmAction(
+                                            title = "Delete PDF?",
+                                            message = "Are you sure you want to permanently delete '${doc.title}'?",
+                                            confirmLabel = "Delete PDF",
+                                            onConfirm = { viewModel.deleteDocument(doc.id) }
+                                        )
+                                    },
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete PDF", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
@@ -2563,7 +2933,14 @@ fun AdminCourseCurriculumScreen(
                                     Icon(Icons.Rounded.Edit, contentDescription = "Rename subject", tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(
-                                    onClick = { viewModel.deleteSubject(subj.id) },
+                                    onClick = {
+                                        pendingConfirm = PendingConfirmAction(
+                                            title = "Delete Subject?",
+                                            message = "Are you sure you want to permanently delete subject '${subj.title}' and all chapters/lectures inside it?",
+                                            confirmLabel = "Delete Subject",
+                                            onConfirm = { viewModel.deleteSubject(subj.id) }
+                                        )
+                                    },
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete subject", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
@@ -2687,7 +3064,14 @@ fun AdminCourseCurriculumScreen(
                                     Icon(Icons.Rounded.Edit, contentDescription = "Rename chapter", tint = glass.accentPrimary, modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(
-                                    onClick = { viewModel.deleteModule(mod.id) },
+                                    onClick = {
+                                        pendingConfirm = PendingConfirmAction(
+                                            title = "Delete Chapter?",
+                                            message = "Are you sure you want to permanently delete chapter '${mod.title}' and all lectures inside it?",
+                                            confirmLabel = "Delete Chapter",
+                                            onConfirm = { viewModel.deleteModule(mod.id) }
+                                        )
+                                    },
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete chapter", tint = CourseHubPalette.AuroraCoral, modifier = Modifier.size(18.dp))
@@ -2754,6 +3138,13 @@ fun AdminCourseCurriculumScreen(
             dismissButton = {
                 TextButton(onClick = { showChapterDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+
+    pendingConfirm?.let { action ->
+        AdminConfirmActionDialog(
+            action = action,
+            onDismiss = { pendingConfirm = null }
         )
     }
 
@@ -3080,4 +3471,86 @@ fun AdminCourseCurriculumScreen(
             onDismiss = { showEditCourseSheet = false }
         )
     }
+}
+
+
+private val STAFF_ROLE_KEYS = listOf(
+    "super_admin",
+    "admin",
+    "course_manager",
+    "moderator",
+    "support_staff"
+)
+
+private fun AdminStudentDto.isStaffAccount(): Boolean =
+    roles.any { it.lowercase() in STAFF_ROLE_KEYS }
+
+private fun String.toReadableRoleName(): String = when (lowercase()) {
+    "super_admin" -> "Super Admin"
+    "admin" -> "Admin"
+    "course_manager" -> "Course Manager"
+    "moderator" -> "Moderator"
+    "support_staff" -> "Support Staff"
+    "student" -> "Student"
+    else -> replace("_", " ").replaceFirstChar { it.uppercase() }
+}
+
+private data class PendingConfirmAction(
+    val title: String,
+    val message: String,
+    val confirmLabel: String = "Delete",
+    val onConfirm: () -> Unit
+)
+
+@Composable
+private fun AdminConfirmActionDialog(
+    action: PendingConfirmAction,
+    onDismiss: () -> Unit
+) {
+    val glass = LocalGlassColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = CourseHubPalette.AuroraCoral
+            )
+        },
+        title = {
+            Text(
+                text = action.title,
+                color = glass.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Text(
+                text = action.message,
+                color = glass.textSecondary,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val run = action.onConfirm
+                    onDismiss()
+                    run()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CourseHubPalette.AuroraCoral,
+                    contentColor = androidx.compose.ui.graphics.Color.White
+                )
+            ) {
+                Text(action.confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = glass.textSecondary)
+            }
+        },
+        containerColor = glass.baseBg
+    )
 }

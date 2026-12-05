@@ -18,8 +18,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -52,6 +54,30 @@ private data class GitHubReleaseDto(
 private data class GitHubAssetDto(
     val name: String = "",
     @SerialName("browser_download_url") val browserDownloadUrl: String = ""
+)
+
+@Serializable
+private data class ServerReleaseDto(
+    val id: String = "",
+    val platform: String = "android",
+    @SerialName("version_number") val versionNumber: String = "",
+    @SerialName("build_number") val buildNumber: Int = 0,
+    @SerialName("release_title") val releaseTitle: String = "",
+    @SerialName("release_notes") val releaseNotes: String = "",
+    @SerialName("apk_download_url") val apkDownloadUrl: String? = null,
+    @SerialName("sha256_checksum") val sha256Checksum: String? = null,
+    @SerialName("release_date") val releaseDate: String = "",
+    @SerialName("update_mode") val updateMode: String = "normal",
+    @SerialName("mandatory_reason") val mandatoryReason: String? = null,
+    @SerialName("minimum_supported_version") val minimumSupportedVersion: String? = null
+)
+
+@Serializable
+private data class ServerUpdateCheckResponse(
+    val updateAvailable: Boolean = false,
+    val isMandatory: Boolean = false,
+    val mandatoryReason: String? = null,
+    val release: ServerReleaseDto? = null
 )
 
 sealed interface UpdateDownloadState {
@@ -99,21 +125,104 @@ class AppUpdateManager @Inject constructor(
         .followSslRedirects(true)
         .build()
 
+    @Suppress("DEPRECATION")
+    fun getVerifiedInstalledVersion(): Pair<Int, String> {
+        return runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode.toInt()
+            } else {
+                info.versionCode
+            }
+            val name = info.versionName ?: AppConfig.versionName
+            code to name
+        }.getOrElse { AppConfig.versionCode to AppConfig.versionName }
+    }
+
+    suspend fun reportUpdateEvent(
+        event: String,
+        errorDetail: String? = null
+    ) = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = AppConfig.apiBaseUrl
+            if (!base.startsWith("https://")) return@runCatching
+            val (installedCode, installedName) = getVerifiedInstalledVersion()
+            val escapedErr = errorDetail?.replace("\", "\\")?.replace(""", "\"")
+            val payload = buildString {
+                append("{")
+                append(""platform":"android",")
+                append(""event":"$event",")
+                append(""installedVersion":"$installedName",")
+                append(""installedBuild":$installedCode")
+                if (!escapedErr.isNullOrBlank()) {
+                    append(","error":"$escapedErr"")
+                }
+                append("}")
+            }
+            val req = Request.Builder()
+                .url("${base}api/updates/check")
+                .header("User-Agent", "CourseHub-Android/$installedName")
+                .post(payload.toRequestBody("application/json".toMediaType()))
+                .build()
+            publicHttpClient.newCall(req).execute().close()
+        }
+    }
+
+    private fun fetchFromBackendServer(installedCode: Int, installedName: String): AppUpdateInfo? {
+        val base = AppConfig.apiBaseUrl
+        if (!base.startsWith("https://")) return null
+        val url = "${base}api/updates/check?platform=android&currentVersion=${Uri.encode(installedName)}&currentBuild=$installedCode"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "CourseHub-Android/$installedName")
+            .get()
+            .build()
+        return runCatching {
+            publicHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val raw = res.body?.string() ?: return@use null
+                val parsed = json.decodeFromString<ServerUpdateCheckResponse>(raw)
+                if (!parsed.updateAvailable || parsed.release == null) return@use null
+                val rel = parsed.release
+                val dlUrl = rel.apkDownloadUrl?.trim().orEmpty()
+                if (!dlUrl.startsWith("https://")) return@use null
+                AppUpdateInfo(
+                    versionCode = rel.buildNumber,
+                    versionName = rel.versionNumber,
+                    releaseNotes = buildString {
+                        if (rel.releaseTitle.isNotBlank()) appendLine(rel.releaseTitle)
+                        if (rel.releaseNotes.isNotBlank()) append(rel.releaseNotes)
+                    }.ifBlank { "Security, performance, and feature improvements." },
+                    apkDownloadUrl = dlUrl,
+                    sha256Checksum = rel.sha256Checksum?.takeIf { it.isNotBlank() },
+                    isMandatory = parsed.isMandatory || rel.updateMode.equals("mandatory", ignoreCase = true),
+                    mandatoryReason = parsed.mandatoryReason ?: rel.mandatoryReason,
+                    publishedAt = rel.releaseDate
+                )
+            }
+        }.getOrNull()
+    }
+
     suspend fun checkForUpdate(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
             if (AppConfig.isPlayStoreBuild) return@runCatching null
 
-            val updateInfo = when {
+            val (installedCode, installedName) = getVerifiedInstalledVersion()
+
+            // 1. Authoritative Course Hub server release metadata first
+            val serverInfo = fetchFromBackendServer(installedCode, installedName)
+            val updateInfo = serverInfo ?: when {
                 AppConfig.updateManifestUrl.startsWith("https://") ->
                     fetchFromCustomManifest(AppConfig.updateManifestUrl)
                 AppConfig.updateRepoOwner.isNotBlank() && AppConfig.updateRepoName.isNotBlank() ->
                     fetchFromGitHubReleases(AppConfig.updateRepoOwner, AppConfig.updateRepoName)
-                else -> error("Update repository is not configured in build properties.")
+                else -> null
             } ?: return@runCatching null
 
             val newer = UpdateVersionComparator.isNewer(
-                installedVersionCode = AppConfig.versionCode,
-                installedVersionName = AppConfig.versionName,
+                installedVersionCode = installedCode,
+                installedVersionName = installedName,
                 remoteVersionCode = updateInfo.versionCode,
                 remoteVersionName = updateInfo.versionName
             )

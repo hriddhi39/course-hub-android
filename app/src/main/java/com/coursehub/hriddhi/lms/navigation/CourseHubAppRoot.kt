@@ -44,6 +44,8 @@ import com.coursehub.hriddhi.lms.feature.documents.DocumentsVaultScreen
 import com.coursehub.hriddhi.lms.feature.documents.ProtectedDocumentViewerScreen
 import com.coursehub.hriddhi.lms.feature.notifications.NotificationsScreen
 import com.coursehub.hriddhi.lms.feature.settings.AppUpdateDialog
+import com.coursehub.hriddhi.lms.feature.settings.MandatoryUpdateBlockingScreen
+import com.coursehub.hriddhi.lms.feature.settings.PersistentUpdateBar
 import com.coursehub.hriddhi.lms.feature.settings.SettingsScreen
 import com.coursehub.hriddhi.lms.feature.settings.SettingsViewModel
 import com.coursehub.hriddhi.lms.feature.student.CourseDetailAndClassroomScreen
@@ -153,6 +155,7 @@ fun CourseHubAppRoot(
     val pendingSync by rootViewModel.pendingSyncCount.collectAsState()
     val unreadAdminChats by rootViewModel.unreadAdminChatCount.collectAsState()
     val pendingUpdate by settingsViewModel.availableUpdate.collectAsState()
+    val showUpdateDialog by settingsViewModel.showUpdateDialog.collectAsState()
     val updateDownloadState by settingsViewModel.downloadState.collectAsState()
 
     var activeToast by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -168,6 +171,7 @@ fun CourseHubAppRoot(
                 Lifecycle.Event.ON_RESUME -> {
                     isAppInForeground = true
                     rootViewModel.onAppForegrounded(isInitialLogin = false)
+                    settingsViewModel.checkForUpdates(silentIfUpToDate = true)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
@@ -193,8 +197,10 @@ fun CourseHubAppRoot(
         }
     }
 
-    LaunchedEffect(Unit) {
-        settingsViewModel.checkForUpdates(silentIfUpToDate = true)
+    LaunchedEffect(session?.userId, isOnline) {
+        if (isOnline) {
+            settingsViewModel.checkForUpdates(silentIfUpToDate = true)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -221,6 +227,15 @@ fun CourseHubAppRoot(
         SecureScreenEffect(enabled = session?.isAdmin != true)
 
         when {
+            pendingUpdate?.isMandatory == true -> {
+                MandatoryUpdateBlockingScreen(
+                    update = pendingUpdate!!,
+                    downloadState = updateDownloadState,
+                    updateManager = settingsViewModel.updateManager,
+                    onDownload = { settingsViewModel.startUpdateDownload(pendingUpdate!!) },
+                    onRecheck = { settingsViewModel.checkForUpdates(silentIfUpToDate = false) }
+                )
+            }
             initializing && session == null -> {
                 LiquidAmbientBackground {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -507,6 +522,14 @@ fun CourseHubAppRoot(
                             )
                         }
 
+                        pendingUpdate?.takeIf { !it.isMandatory }?.let { info ->
+                            PersistentUpdateBar(
+                                update = info,
+                                onUpdateNowClick = { settingsViewModel.openUpdateDialog() },
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+
                         DynamicGlassToast(
                             message = activeToast?.first,
                             isError = activeToast?.second == true,
@@ -516,14 +539,16 @@ fun CourseHubAppRoot(
                     }
                 }
 
-                pendingUpdate?.let { info ->
-                    AppUpdateDialog(
-                        update = info,
-                        downloadState = updateDownloadState,
-                        updateManager = settingsViewModel.updateManager,
-                        onDownload = { settingsViewModel.startUpdateDownload(info) },
-                        onDismiss = { settingsViewModel.dismissOptionalUpdate() }
-                    )
+                if (showUpdateDialog) {
+                    pendingUpdate?.let { info ->
+                        AppUpdateDialog(
+                            update = info,
+                            downloadState = updateDownloadState,
+                            updateManager = settingsViewModel.updateManager,
+                            onDownload = { settingsViewModel.startUpdateDownload(info) },
+                            onDismiss = { settingsViewModel.dismissOptionalUpdate() }
+                        )
+                    }
                 }
             }
         }
