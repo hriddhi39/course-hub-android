@@ -25,21 +25,30 @@ enum class GlassAccentTint(val wire: String, val label: String) {
 }
 
 enum class GlassUiStyle(val wire: String, val label: String, val subtitle: String) {
-    CLASSIC("classic", "Classic Liquid Glass", "Original Aurora Glassmorphism"),
-    OBSIDIAN_LIQUID_CLEAR(
-        "obsidian_clear",
-        "Obsidian Liquid Clear",
-        "WWDC Clear Refraction + Obsidian Graphite"
+    DARK_LIQUID_FLUID(
+        "dark_liquid_fluid",
+        "Dark Liquid Fluid Glass",
+        "Default • Double-Layer Frosted Glass + Fluid Sunset Glow"
     ),
     WATER_RIPPLE(
         "water_ripple",
         "Water Ripple UI",
         "Apple Liquid Glass + Realistic Water Physics"
+    ),
+    OBSIDIAN_LIQUID_CLEAR(
+        "obsidian_clear",
+        "Obsidian Liquid Clear",
+        "WWDC Clear Refraction + Obsidian Graphite"
+    ),
+    CLASSIC(
+        "classic",
+        "Classic Liquid Glass",
+        "Original Aurora Glassmorphism (Dark / Light)"
     );
 
     companion object {
         fun fromWire(wire: String?): GlassUiStyle =
-            entries.firstOrNull { it.wire.equals(wire, ignoreCase = true) } ?: WATER_RIPPLE
+            entries.firstOrNull { it.wire.equals(wire, ignoreCase = true) } ?: DARK_LIQUID_FLUID
     }
 }
 
@@ -49,7 +58,7 @@ data class AppPreferencesState(
     val hapticsEnabled: Boolean = true,
     val privacyBlurEnabled: Boolean = false,
     val accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
-    val uiStyle: String = GlassUiStyle.WATER_RIPPLE.wire,
+    val uiStyle: String = GlassUiStyle.DARK_LIQUID_FLUID.wire,
     val waterQuality: String = "auto",
     val pushMessagesEnabled: Boolean = true,
     val pushAnnouncementsEnabled: Boolean = true,
@@ -83,7 +92,7 @@ class UserPreferences @Inject constructor(
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             privacyBlurEnabled = prefs[Keys.PRIVACY_BLUR] ?: false,
             accentTint = prefs[Keys.ACCENT_TINT] ?: GlassAccentTint.AURORA_AQUA.wire,
-            uiStyle = if (savedStyle.isNullOrBlank()) GlassUiStyle.WATER_RIPPLE.wire else savedStyle,
+            uiStyle = if (savedStyle.isNullOrBlank()) GlassUiStyle.DARK_LIQUID_FLUID.wire else savedStyle,
             waterQuality = prefs[Keys.WATER_QUALITY] ?: "auto",
             pushMessagesEnabled = prefs[Keys.PUSH_MESSAGES] ?: true,
             pushAnnouncementsEnabled = prefs[Keys.PUSH_ANNOUNCEMENTS] ?: true,
@@ -112,7 +121,13 @@ class UserPreferences @Inject constructor(
     }
 
     suspend fun setUiStyle(styleWire: String) {
-        context.dataStore.edit { it[Keys.UI_STYLE] = GlassUiStyle.fromWire(styleWire).wire }
+        val resolved = GlassUiStyle.fromWire(styleWire)
+        context.dataStore.edit {
+            it[Keys.UI_STYLE] = resolved.wire
+            if (resolved == GlassUiStyle.DARK_LIQUID_FLUID) {
+                it[Keys.DARK_THEME] = true
+            }
+        }
     }
 
     suspend fun setWaterQuality(qualityWire: String) {

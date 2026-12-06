@@ -89,7 +89,46 @@ interface CourseHubApi {
     suspend fun publishAnnouncement(@Body body: AdminAnnouncementRequest): AdminAnnouncementResponse
 
     @GET("api/admin/audit-logs")
-    suspend fun getAuditLogs(): AdminAuditLogsResponse
+    suspend fun getAuditLogs(
+        @Query("q") q: String? = null,
+        @Query("targetType") targetType: String? = null,
+        @Query("result") result: String? = null,
+        @Query("page") page: Int = 1,
+        @Query("pageSize") pageSize: Int = 100
+    ): AdminAuditLogsResponse
+
+    @GET("api/admin/announcements")
+    suspend fun getAdminAnnouncements(): AdminAnnouncementsListResponse
+
+    @GET("api/admin/updates")
+    suspend fun getAdminUpdates(): AdminUpdatesResponse
+
+    @POST("api/admin/updates")
+    suspend fun performAdminUpdateAction(@Body body: AdminUpdateActionRequest): AdminUpdateActionResponse
+
+    @GET("api/admin/rbac")
+    suspend fun getAdminRbac(): AdminRbacResponse
+
+    @POST("api/admin/rbac")
+    suspend fun performAdminRbacAction(@Body body: AdminRbacActionRequest): OkResponse
+
+    @GET("api/admin/staff-activity")
+    suspend fun getAdminStaffActivity(): AdminStaffActivityResponse
+
+    @POST("api/admin/staff-activity")
+    suspend fun performStaffActivityAction(@Body body: StaffActivityActionRequest): OkResponse
+
+    @GET("api/chat/receipts")
+    suspend fun getChatReceipts(
+        @Query("conversationId") conversationId: String,
+        @Query("status") status: String = "all"
+    ): ChatReceiptsResponse
+
+    @POST("api/chat/receipts")
+    suspend fun sendChatReceipts(@Body body: ChatReceiptsBatchRequest): OkResponse
+
+    @POST("api/admin/chat")
+    suspend fun performAdminChatModeration(@Body body: AdminChatModerationRequest): OkResponse
 
     @POST("api/admin/settings")
     suspend fun updatePlatformSettings(@Body body: PlatformSettingsDto): AdminSettingsResponse

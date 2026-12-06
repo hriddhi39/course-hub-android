@@ -780,13 +780,50 @@ class AdminRepository @Inject constructor(
         Unit
     }
 
-    suspend fun publishAnnouncement(title: String, content: String, targetScope: String, courseId: String?): Result<Int> =
-        runCatching {
-            api.publishAnnouncement(AdminAnnouncementRequest(title, content, targetScope, courseId)).notifiedCount
-        }
+    suspend fun publishAnnouncement(
+        title: String,
+        content: String,
+        targetScope: String,
+        courseId: String?,
+        priority: String = "normal",
+        durationPreset: String = "indefinite",
+        isPinned: Boolean = false
+    ): Result<Int> = runCatching {
+        api.publishAnnouncement(
+            AdminAnnouncementRequest(
+                action = "create",
+                title = title,
+                content = content,
+                targetScope = targetScope,
+                courseId = courseId,
+                targetCourseIds = if (courseId != null) listOf(courseId) else emptyList(),
+                priority = priority,
+                publishMode = "immediate",
+                durationPreset = durationPreset,
+                isPinned = isPinned
+            )
+        ).notifiedCount
+    }
 
-    suspend fun getAuditLogs(): Result<AdminAuditLogsResponse> = runCatching {
-        api.getAuditLogs()
+    suspend fun getAdminAnnouncements(): Result<AdminAnnouncementsListResponse> = runCatching {
+        api.getAdminAnnouncements()
+    }
+
+    suspend fun performAnnouncementAction(action: String, id: String): Result<Unit> = runCatching {
+        api.publishAnnouncement(AdminAnnouncementRequest(action = action, id = id))
+        Unit
+    }
+
+    suspend fun getAuditLogs(
+        q: String? = null,
+        targetType: String? = null,
+        result: String? = null
+    ): Result<AdminAuditLogsResponse> = runCatching {
+        api.getAuditLogs(
+            q = q?.takeIf { it.isNotBlank() },
+            targetType = targetType?.takeIf { it.isNotBlank() && it != "all" },
+            result = result?.takeIf { it.isNotBlank() && it != "all" }
+        )
     }
 
     suspend fun updatePlatformSettings(settings: PlatformSettingsDto): Result<PlatformSettingsDto> = runCatching {
@@ -795,6 +832,157 @@ class AdminRepository @Inject constructor(
 
     suspend fun updateUserRole(userId: String, role: String, mode: String): Result<Unit> = runCatching {
         api.updateUserRole(AdminRoleRequest(userId, role, mode))
+        Unit
+    }
+
+    // --- 1-Click App Updates Control ---
+    suspend fun getAdminUpdates(): Result<AdminUpdatesResponse> = runCatching {
+        api.getAdminUpdates()
+    }
+
+    suspend fun syncGithubAndroidRelease(mandatoryReason: String? = null): Result<AdminUpdateActionResponse> =
+        runCatching {
+            api.performAdminUpdateAction(
+                AdminUpdateActionRequest(
+                    action = "sync_github",
+                    mandatoryReason = mandatoryReason?.takeIf { it.isNotBlank() }
+                )
+            )
+        }
+
+    suspend fun setQuickAndroidUpdateMode(
+        mode: String,
+        mandatoryReason: String? = null,
+        syncGithubIfMissing: Boolean = false
+    ): Result<AdminUpdateActionResponse> = runCatching {
+        api.performAdminUpdateAction(
+            AdminUpdateActionRequest(
+                action = "quick_mode",
+                updateMode = mode,
+                mandatoryReason = mandatoryReason?.takeIf { it.isNotBlank() },
+                syncGithub = syncGithubIfMissing
+            )
+        )
+    }
+
+    suspend fun setReleaseStatus(id: String, status: String): Result<AdminUpdateActionResponse> = runCatching {
+        api.performAdminUpdateAction(
+            AdminUpdateActionRequest(
+                action = "set_status",
+                id = id,
+                status = status,
+                isAvailable = status == "published"
+            )
+        )
+    }
+
+    suspend fun rollbackRelease(id: String): Result<AdminUpdateActionResponse> = runCatching {
+        api.performAdminUpdateAction(AdminUpdateActionRequest(action = "rollback", id = id))
+    }
+
+    // --- Advanced Custom RBAC ---
+    suspend fun getAdminRbac(): Result<AdminRbacResponse> = runCatching {
+        api.getAdminRbac()
+    }
+
+    suspend fun createCustomRole(
+        roleKey: String,
+        displayName: String,
+        description: String,
+        permissions: List<String>
+    ): Result<Unit> = runCatching {
+        api.performAdminRbacAction(
+            AdminRbacActionRequest(
+                action = "create_custom_role",
+                roleKey = roleKey,
+                displayName = displayName,
+                description = description,
+                permissions = permissions
+            )
+        )
+        Unit
+    }
+
+    suspend fun deleteCustomRole(roleKey: String): Result<Unit> = runCatching {
+        api.performAdminRbacAction(
+            AdminRbacActionRequest(action = "delete_custom_role", roleKey = roleKey)
+        )
+        Unit
+    }
+
+    suspend fun assignOrRevokeCustomRole(userId: String, roleKey: String, assign: Boolean): Result<Unit> =
+        runCatching {
+            api.performAdminRbacAction(
+                AdminRbacActionRequest(
+                    action = if (assign) "assign_custom_role" else "revoke_custom_role",
+                    userId = userId,
+                    roleKey = roleKey
+                )
+            )
+            Unit
+        }
+
+    // --- Live Staff Activity & Presence ---
+    suspend fun getAdminStaffActivity(): Result<AdminStaffActivityResponse> = runCatching {
+        api.getAdminStaffActivity()
+    }
+
+    suspend fun sendStaffPresenceHeartbeat(activeRoute: String = "Android App", isIdle: Boolean = false) {
+        runCatching {
+            api.performStaffActivityAction(
+                StaffActivityActionRequest(
+                    action = "heartbeat",
+                    activeRoute = activeRoute,
+                    deviceLabel = "Android (${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL})",
+                    isIdle = isIdle
+                )
+            )
+        }
+    }
+
+    suspend fun assignStaffResource(
+        userId: String,
+        resourceType: String,
+        resourceId: String,
+        notes: String? = null
+    ): Result<Unit> = runCatching {
+        api.performStaffActivityAction(
+            StaffActivityActionRequest(
+                action = "assign_resource",
+                userId = userId,
+                resourceType = resourceType,
+                resourceId = resourceId,
+                notes = notes?.takeIf { it.isNotBlank() }
+            )
+        )
+        Unit
+    }
+
+    suspend fun revokeStaffResource(assignmentId: String): Result<Unit> = runCatching {
+        api.performStaffActivityAction(
+            StaffActivityActionRequest(
+                action = "revoke_resource",
+                assignmentId = assignmentId
+            )
+        )
+        Unit
+    }
+
+    // --- Admin Chat Moderation ---
+    suspend fun moderateChat(
+        action: String,
+        messageId: String? = null,
+        conversationId: String? = null,
+        reason: String? = null
+    ): Result<Unit> = runCatching {
+        api.performAdminChatModeration(
+            AdminChatModerationRequest(
+                action = action,
+                messageId = messageId,
+                conversationId = conversationId,
+                reason = reason
+            )
+        )
         Unit
     }
 }

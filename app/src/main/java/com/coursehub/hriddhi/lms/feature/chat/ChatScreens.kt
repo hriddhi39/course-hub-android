@@ -27,6 +27,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.coursehub.hriddhi.lms.core.database.CachedMessageEntity
+import com.coursehub.hriddhi.lms.data.model.MessageReceiptDto
 import com.coursehub.hriddhi.lms.core.designsystem.*
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.ChatRepository
@@ -154,6 +155,58 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    private val _receipts = MutableStateFlow<List<MessageReceiptDto>>(emptyList())
+    val receipts: StateFlow<List<MessageReceiptDto>> = _receipts.asStateFlow()
+
+    private val _receiptsLoading = MutableStateFlow(false)
+    val receiptsLoading: StateFlow<Boolean> = _receiptsLoading.asStateFlow()
+
+    private val ackedIds = mutableSetOf<String>()
+
+    fun acknowledgeIncomingMessages(list: List<CachedMessageEntity>) {
+        val convId = _conversationId.value ?: return
+        val myId = session.value?.userId ?: return
+        val newIncoming = list
+            .filter { it.senderId != myId && !it.id.startsWith("local_") && it.id !in ackedIds }
+            .map { it.id }
+        if (newIncoming.isEmpty()) return
+        ackedIds.addAll(newIncoming)
+        viewModelScope.launch {
+            chatRepository.acknowledgeMessagesSeen(convId, newIncoming)
+        }
+    }
+
+    fun loadReceiptsForAdmin() {
+        val convId = _conversationId.value ?: return
+        viewModelScope.launch {
+            _receiptsLoading.value = true
+            chatRepository.getConversationReceipts(convId)
+                .onSuccess { _receipts.value = it }
+                .onFailure { _error.value = it.message ?: "Read receipts restricted to Admin/Super Admin." }
+            _receiptsLoading.value = false
+        }
+    }
+
+    fun softDeleteMessage(messageId: String) {
+        viewModelScope.launch {
+            chatRepository.softDeleteMessage(messageId)
+                .onSuccess {
+                    authRepository.emitToast("Message moved to trash ✓")
+                    refreshMessages()
+                }
+                .onFailure { _error.value = it.message ?: "Could not delete message." }
+        }
+    }
+
+    fun archiveActiveConversation() {
+        val convId = _conversationId.value ?: return
+        viewModelScope.launch {
+            chatRepository.archiveConversation(convId, archive = true)
+                .onSuccess { authRepository.emitToast("Conversation archived ✓") }
+                .onFailure { _error.value = it.message ?: "Archive failed." }
+        }
+    }
+
     fun retry(msg: CachedMessageEntity) {
         viewModelScope.launch { chatRepository.retryFailedMessage(msg) }
     }
@@ -174,8 +227,12 @@ fun DirectChatScreen(
     val uploading by viewModel.isUploading.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
     val error by viewModel.error.collectAsState()
+    val receipts by viewModel.receipts.collectAsState()
+    val receiptsLoading by viewModel.receiptsLoading.collectAsState()
     val glass = LocalGlassColors.current
     val listState = rememberLazyListState()
+    var showReceiptsSheet by remember { mutableStateOf(false) }
+    var pendingDeleteMsg by remember { mutableStateOf<CachedMessageEntity?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -190,6 +247,7 @@ fun DirectChatScreen(
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
+            viewModel.acknowledgeIncomingMessages(messages)
         }
     }
 
@@ -215,6 +273,27 @@ fun DirectChatScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(peerTitle, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                 Text("Real-time encrypted channel", fontSize = 11.sp, color = CourseHubPalette.AuroraLime)
+            }
+            if (session?.isFullAdmin == true) {
+                IconButton(
+                    onClick = {
+                        showReceiptsSheet = true
+                        viewModel.loadReceiptsForAdmin()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DoneAll,
+                        contentDescription = "Read Receipts",
+                        tint = glass.accentPrimary
+                    )
+                }
+                IconButton(onClick = { viewModel.archiveActiveConversation() }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Archive,
+                        contentDescription = "Archive Chat",
+                        tint = glass.textSecondary
+                    )
+                }
             }
             AnimatedRefreshButton(
                 isRefreshing = refreshing,
@@ -293,22 +372,35 @@ fun DirectChatScreen(
                             Text(it, style = MaterialTheme.typography.bodyLarge, color = glass.textPrimary)
                         }
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = when (msg.deliveryState) {
-                                "SENDING" -> "Sending..."
-                                "FAILED" -> "Failed • Tap to retry"
-                                else -> "Sent ✓"
-                            },
-                            fontSize = 10.sp,
-                            color = when (msg.deliveryState) {
-                                "FAILED" -> CourseHubPalette.AuroraCoral
-                                "SENDING" -> CourseHubPalette.AuroraAmber
-                                else -> glass.textSecondary
-                            },
-                            modifier = if (msg.deliveryState == "FAILED") {
-                                Modifier.clickable { viewModel.retry(msg) }
-                            } else Modifier
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = when (msg.deliveryState) {
+                                    "SENDING" -> "Sending..."
+                                    "FAILED" -> "Failed • Tap to retry"
+                                    else -> "Sent ✓"
+                                },
+                                fontSize = 10.sp,
+                                color = when (msg.deliveryState) {
+                                    "FAILED" -> CourseHubPalette.AuroraCoral
+                                    "SENDING" -> CourseHubPalette.AuroraAmber
+                                    else -> glass.textSecondary
+                                },
+                                modifier = if (msg.deliveryState == "FAILED") {
+                                    Modifier.clickable { viewModel.retry(msg) }
+                                } else Modifier
+                            )
+                            if (session?.isFullAdmin == true && !msg.id.startsWith("local_")) {
+                                Text(
+                                    text = "Delete",
+                                    fontSize = 10.sp,
+                                    color = CourseHubPalette.AuroraCoral,
+                                    modifier = Modifier.clickable { pendingDeleteMsg = msg }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -356,5 +448,90 @@ fun DirectChatScreen(
                 Icon(Icons.Rounded.Send, contentDescription = "Send", tint = CourseHubPalette.Obsidian950)
             }
         }
+    }
+
+    if (showReceiptsSheet) {
+        AlertDialog(
+            onDismissRequest = { showReceiptsSheet = false },
+            title = { Text("Read Receipts Inspector", color = glass.textPrimary) },
+            text = {
+                if (receiptsLoading) {
+                    Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = glass.accentPrimary)
+                    }
+                } else if (receipts.isEmpty()) {
+                    Text("No delivery or seen receipts recorded for this conversation yet.", color = glass.textSecondary)
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.heightIn(max = 320.dp)
+                    ) {
+                        items(receipts.take(40), key = { it.id.ifBlank { "${it.messageId}_${it.recipientId}" } }) { rec ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(glass.elevatedSurface)
+                                    .padding(10.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        "Msg #${rec.messageId.take(8)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.textPrimary
+                                    )
+                                    GlassBadge(
+                                        text = rec.status,
+                                        color = when (rec.status.uppercase()) {
+                                            "SEEN" -> CourseHubPalette.AuroraLime
+                                            "DELIVERED" -> CourseHubPalette.AuroraAqua
+                                            else -> glass.textSecondary
+                                        }
+                                    )
+                                }
+                                rec.seenAt?.let {
+                                    Text("Seen: ${it.take(19).replace("T", " ")}", fontSize = 11.sp, color = glass.textSecondary)
+                                }
+                                rec.deliveredAt?.let {
+                                    Text("Delivered: ${it.take(19).replace("T", " ")}", fontSize = 11.sp, color = glass.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showReceiptsSheet = false }) {
+                    Text("Close", color = glass.accentPrimary)
+                }
+            },
+            containerColor = glass.baseBg
+        )
+    }
+
+    pendingDeleteMsg?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteMsg = null },
+            title = { Text("Move Message to Trash?", color = glass.textPrimary) },
+            text = { Text("This soft-deletes the message from active view and logs the moderation action.", color = glass.textSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteMsg = null
+                        viewModel.softDeleteMessage(target.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CourseHubPalette.AuroraCoral)
+                ) { Text("Soft Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteMsg = null }) {
+                    Text("Cancel", color = glass.textSecondary)
+                }
+            },
+            containerColor = glass.baseBg
+        )
     }
 }

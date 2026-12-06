@@ -196,6 +196,122 @@ private fun AmbientLiquidAuraLayer() {
 }
 
 @Composable
+private fun DarkLiquidFluidAtmosphericBackdrop() {
+    val glass = LocalGlassColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val isInForeground = LocalAppInForeground.current
+    val animate = !reducedMotion && isInForeground
+
+    val driftState: State<Float> = if (!animate) {
+        remember { mutableFloatStateOf(0.5f) }
+    } else {
+        val transition = rememberInfiniteTransition(label = "dlfgFluidDrift")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 14000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "dlfgHorizonPhase"
+        )
+    }
+
+    val breatheState: State<Float> = if (!animate) {
+        remember { mutableFloatStateOf(0.5f) }
+    } else {
+        val transition = rememberInfiniteTransition(label = "dlfgFluidBreathe")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 19000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "dlfgMistPhase"
+        )
+    }
+
+    Spacer(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                val drift = driftState.value
+                val breathe = breatheState.value
+
+                // Base vertical twilight-slate -> horizon-russet -> deep-mahogany gradient
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to CourseHubPalette.FluidBackdropTop,
+                        0.18f to CourseHubPalette.FluidBackdropUpper,
+                        0.36f to CourseHubPalette.FluidBackdropMid,
+                        0.56f to CourseHubPalette.FluidBackdropHorizon,
+                        0.78f to CourseHubPalette.FluidBackdropLower,
+                        1.00f to CourseHubPalette.FluidBackdropBottom
+                    )
+                )
+
+                // Cool twilight mist drifting softly along the top
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glass.aura3.copy(alpha = 0.54f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * (0.45f + 0.12f * breathe), h * 0.04f),
+                        radius = w * 0.95f
+                    ),
+                    radius = w * 0.95f,
+                    center = Offset(w * (0.45f + 0.12f * breathe), h * 0.04f)
+                )
+
+                // Warm sunset horizon glow peeking smoothly from the right edge
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glass.aura1.copy(alpha = 0.56f),
+                            Color(0x3D8C5236),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.98f, h * (0.31f + 0.07f * drift)),
+                        radius = w * 0.72f
+                    ),
+                    radius = w * 0.72f,
+                    center = Offset(w * 0.98f, h * (0.31f + 0.07f * drift))
+                )
+
+                // Warm sunset amber reflection gliding along the left horizon edge
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glass.aura2.copy(alpha = 0.50f),
+                            Color(0x366C3824),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.02f, h * (0.56f - 0.06f * drift)),
+                        radius = w * 0.68f
+                    ),
+                    radius = w * 0.68f,
+                    center = Offset(w * 0.02f, h * (0.56f - 0.06f * drift))
+                )
+
+                // Subtle frosted outer-shell tint sheen
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0x28303640),
+                            Color(0x1E382C2A),
+                            Color(0x362A1B17)
+                        )
+                    )
+                )
+            }
+    )
+}
+
+@Composable
 fun LiquidAmbientBackground(
     modifier: Modifier = Modifier,
     allowShaderDisplacement: Boolean = true,
@@ -207,6 +323,7 @@ fun LiquidAmbientBackground(
     val isInForeground = LocalAppInForeground.current
     val waterEngine = LocalWaterRippleEngine.current
     val isWaterTheme = uiStyle == GlassUiStyle.WATER_RIPPLE
+    val isDarkLiquidFluid = uiStyle == GlassUiStyle.DARK_LIQUID_FLUID
 
     val viewportModifier = if (isWaterTheme && waterEngine != null) {
         Modifier.waterSurfaceViewport(
@@ -226,12 +343,12 @@ fun LiquidAmbientBackground(
             .background(glass.baseBg)
             .then(viewportModifier)
     ) {
-        if (isWaterTheme) {
-            AmbientWaterBackgroundLayer(
+        when {
+            isDarkLiquidFluid -> DarkLiquidFluidAtmosphericBackdrop()
+            isWaterTheme -> AmbientWaterBackgroundLayer(
                 enableCaustics = waterEngine?.config?.enableAmbientCaustics ?: true
             )
-        } else {
-            AmbientLiquidAuraLayer()
+            else -> AmbientLiquidAuraLayer()
         }
         content()
     }
@@ -249,6 +366,7 @@ fun LiquidGlassCard(
     val uiStyle = LocalGlassUiStyle.current
     val isObsidianClear = uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
+    val isDarkLiquidFluid = uiStyle == GlassUiStyle.DARK_LIQUID_FLUID
     val reducedMotion = LocalReducedMotion.current
     val triggerHaptic = rememberSafeHaptic()
     val shape: Shape = RoundedCornerShape(cornerRadius)
@@ -277,8 +395,16 @@ fun LiquidGlassCard(
         label = "cardPressHighlight"
     )
 
-    val borderBrush = remember(glass, isObsidianClear, isWaterRipple) {
+    val borderBrush = remember(glass, isObsidianClear, isWaterRipple, isDarkLiquidFluid) {
         when {
+            isDarkLiquidFluid -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.28f),
+                    Color.White.copy(alpha = 0.14f),
+                    glass.accentPrimary.copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.10f)
+                )
+            )
             isWaterRipple -> Brush.linearGradient(
                 colors = listOf(
                     Color.White.copy(alpha = 0.72f),
@@ -1692,6 +1818,7 @@ fun GlassFloatingNavBar(
     val uiStyle = LocalGlassUiStyle.current
     val isObsidianClear = uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
+    val isDarkLiquidFluid = uiStyle == GlassUiStyle.DARK_LIQUID_FLUID
     val reducedMotion = LocalReducedMotion.current
     val triggerHaptic = rememberSafeHaptic()
     val count = items.size.coerceAtLeast(1)
@@ -1710,8 +1837,14 @@ fun GlassFloatingNavBar(
     )
     val effectivePos = if (reducedMotion) selectedIndex.toFloat() else (pageOffset ?: animatedIndex).coerceIn(0f, (count - 1).toFloat())
 
-    val navBgBrush = remember(glass, isObsidianClear, isWaterRipple) {
+    val navBgBrush = remember(glass, isObsidianClear, isWaterRipple, isDarkLiquidFluid) {
         when {
+            isDarkLiquidFluid -> Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xC2383436),
+                    Color(0xD9241B19)
+                )
+            )
             isWaterRipple -> Brush.verticalGradient(
                 colors = listOf(
                     Color(0x5E16253A),

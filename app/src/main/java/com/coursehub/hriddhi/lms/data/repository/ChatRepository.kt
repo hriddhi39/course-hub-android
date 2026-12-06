@@ -298,4 +298,43 @@ class ChatRepository @Inject constructor(
             }
         }
     }
+
+    suspend fun acknowledgeMessagesSeen(conversationId: String, messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        val nowIso = Instant.now().toString()
+        val events = messageIds.distinct().take(40).map { mid ->
+            ReceiptEventPayload(
+                messageId = mid,
+                conversationId = conversationId,
+                eventType = "SEEN",
+                eventTime = nowIso
+            )
+        }
+        runCatching {
+            api.sendChatReceipts(ChatReceiptsBatchRequest(events = events))
+        }
+    }
+
+    suspend fun getConversationReceipts(conversationId: String): Result<List<MessageReceiptDto>> =
+        runCatching {
+            api.getChatReceipts(conversationId = conversationId).receipts
+        }
+
+    suspend fun softDeleteMessage(messageId: String): Result<Unit> = runCatching {
+        api.performAdminChatModeration(
+            AdminChatModerationRequest(action = "soft_delete_message", messageId = messageId)
+        )
+        Unit
+    }
+
+    suspend fun archiveConversation(conversationId: String, archive: Boolean = true): Result<Unit> =
+        runCatching {
+            api.performAdminChatModeration(
+                AdminChatModerationRequest(
+                    action = if (archive) "archive_conversation" else "unarchive_conversation",
+                    conversationId = conversationId
+                )
+            )
+            Unit
+        }
 }

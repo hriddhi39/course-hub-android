@@ -59,12 +59,23 @@ class SuperAdminViewModel @Inject constructor(
         loadAll()
     }
 
-    fun loadAll(showToast: Boolean = false) {
+    fun loadAll(
+        showToast: Boolean = false,
+        auditQuery: String? = null,
+        auditTargetType: String? = null,
+        auditResult: String? = null
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             coroutineScope {
                 val usersDef = async { adminRepository.getStudents().getOrDefault(emptyList()) }
-                val logsDef = async { adminRepository.getAuditLogs() }
+                val logsDef = async {
+                    adminRepository.getAuditLogs(
+                        q = auditQuery,
+                        targetType = auditTargetType,
+                        result = auditResult
+                    )
+                }
                 val users = usersDef.await()
                 logsDef.await()
                     .onSuccess { res ->
@@ -120,6 +131,7 @@ class SuperAdminViewModel @Inject constructor(
 @Composable
 fun SuperAdminScreen(
     onBack: () -> Unit,
+    onOpenAdminTab: (String) -> Unit = {},
     viewModel: SuperAdminViewModel = hiltViewModel()
 ) {
     // Super Admins are allowed to take screenshots
@@ -157,6 +169,8 @@ fun SuperAdminScreen(
     var selectedRole by remember { mutableStateOf("admin") }
     val rolesList = listOf("admin", "course_manager", "moderator", "support_staff", "super_admin")
     var pendingRevoke by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (userId, userName, role)
+    var auditQuery by remember { mutableStateOf("") }
+    var auditResultFilter by remember { mutableStateOf("all") }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -184,6 +198,33 @@ fun SuperAdminScreen(
 
         state.message?.let { item { GlassBadge(it, CourseHubPalette.AuroraLime) } }
         state.error?.let { item { GlassBadge(it, CourseHubPalette.AuroraCoral) } }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                LiquidGlassCard(
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(12.dp),
+                    onClick = { onOpenAdminTab("App Updates") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("1-Click Updates", style = MaterialTheme.typography.titleSmall, color = glass.accentPrimary)
+                        Text("Normal / Mandatory", fontSize = 11.sp, color = glass.textSecondary)
+                    }
+                }
+                LiquidGlassCard(
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(12.dp),
+                    onClick = { onOpenAdminTab("Custom Roles") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Custom RBAC", style = MaterialTheme.typography.titleSmall, color = glass.accentSecondary)
+                        Text("Roles & Permissions", fontSize = 11.sp, color = glass.textSecondary)
+                    }
+                }
+            }
+        }
 
         item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -372,7 +413,34 @@ fun SuperAdminScreen(
         }
 
         item {
-            Text("Immutable Admin Audit Logs (${state.auditLogs.size})", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Immutable Admin Audit Logs (${state.auditLogs.size})", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                    GlassTextField(
+                        value = auditQuery,
+                        onValueChange = { auditQuery = it },
+                        label = "Filter by action, email, or target..."
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("all", "success", "blocked", "error")) { rf ->
+                            GlassBadge(
+                                text = rf.uppercase(),
+                                color = if (auditResultFilter == rf) glass.accentPrimary else glass.textSecondary,
+                                modifier = Modifier.clickable {
+                                    auditResultFilter = rf
+                                    viewModel.loadAll(auditQuery = auditQuery, auditResult = rf)
+                                }
+                            )
+                        }
+                    }
+                    PearlPrimaryButton(
+                        text = "Apply Audit Filter",
+                        loading = state.isLoading,
+                        onClick = { viewModel.loadAll(showToast = true, auditQuery = auditQuery, auditResult = auditResultFilter) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
         items(state.auditLogs.take(25), key = { it.id }) { log ->
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {

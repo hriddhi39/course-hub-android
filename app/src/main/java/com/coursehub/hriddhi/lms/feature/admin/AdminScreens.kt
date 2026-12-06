@@ -931,12 +931,14 @@ fun AdminControlCenterScreen(
     onOpenSuperAdmin: () -> Unit,
     onOpenCourseCurriculum: (String) -> Unit = {},
     onTogglePrivacyBlur: (() -> Unit)? = null,
-    viewModel: AdminViewModel = hiltViewModel()
+    viewModel: AdminViewModel = hiltViewModel(),
+    enterpriseViewModel: EnterpriseAdminViewModel = hiltViewModel()
 ) {
 
     val context = LocalContext.current
     val session by viewModel.session.collectAsState()
     val state by viewModel.uiState.collectAsState()
+    val enterpriseState by enterpriseViewModel.uiState.collectAsState()
     val conversations by viewModel.conversations.collectAsState()
     val glass = LocalGlassColors.current
     val privacyBlur = LocalPrivacyBlur.current
@@ -960,11 +962,14 @@ fun AdminControlCenterScreen(
                 add("Students")
                 add("Staff")
             }
+            if (activeSession.isAdmin) add("Staff Activity")
             if (activeSession.canViewEnrollments) add("Enrollments")
             if (activeSession.canManageCourses) add("Courses & Videos")
             if (activeSession.canManageDocuments) add("PDF & DOCX Vault")
             if (activeSession.canAccessInbox) add("Inbox")
             if (activeSession.canPublishAnnouncements) add("Announcements")
+            if (activeSession.isFullAdmin) add("Custom Roles")
+            if (activeSession.isSuperAdmin) add("App Updates")
         }
     }
     var activeTab by remember(initialTab, tabs) {
@@ -2168,43 +2173,37 @@ fun AdminControlCenterScreen(
                 }
             }
 
-            "Announcements" -> {
-                item {
-                    var annTitle by remember { mutableStateOf("") }
-                    var annBody by remember { mutableStateOf("") }
-                    var targetCourse by remember { mutableStateOf<CourseDto?>(null) }
+            "Staff Activity" -> {
+                adminStaffActivitySection(
+                    state = enterpriseState,
+                    viewModel = enterpriseViewModel,
+                    glass = glass
+                )
+            }
 
-                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Publish Announcement", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                            GlassDropdownSelector(
-                                label = "Target Audience",
-                                items = listOf<CourseDto?>(null) + state.courses,
-                                selectedItem = targetCourse,
-                                itemLabel = { it?.title ?: "All Active Users (Global)" },
-                                onSelect = { targetCourse = it }
-                            )
-                            GlassTextField(annTitle, { annTitle = it }, "Announcement Title")
-                            GlassTextField(annBody, { annBody = it }, "Message Content", singleLine = false)
-                            PearlPrimaryButton(
-                                text = "Broadcast Announcement",
-                                loading = state.isSaving,
-                                icon = Icons.Rounded.Campaign,
-                                onClick = {
-                                    viewModel.publishAnnouncement(
-                                        title = annTitle,
-                                        content = annBody,
-                                        targetScope = if (targetCourse == null) "all" else "course",
-                                        courseId = targetCourse?.id
-                                    ) {
-                                        annTitle = ""; annBody = ""
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
+            "Announcements" -> {
+                adminEnterpriseAnnouncementsSection(
+                    courses = state.courses,
+                    state = enterpriseState,
+                    viewModel = enterpriseViewModel,
+                    glass = glass
+                )
+            }
+
+            "Custom Roles" -> {
+                adminCustomRolesSection(
+                    state = enterpriseState,
+                    viewModel = enterpriseViewModel,
+                    glass = glass
+                )
+            }
+
+            "App Updates" -> {
+                adminUpdatesControlSection(
+                    state = enterpriseState,
+                    viewModel = enterpriseViewModel,
+                    glass = glass
+                )
             }
         }
 

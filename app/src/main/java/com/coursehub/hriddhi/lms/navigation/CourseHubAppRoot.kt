@@ -32,6 +32,7 @@ import com.coursehub.hriddhi.lms.core.designsystem.water.LiquidMotionTokens
 import com.coursehub.hriddhi.lms.core.network.ConnectivityMonitor
 import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
+import com.coursehub.hriddhi.lms.data.repository.AdminRepository
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.ChatRepository
 import com.coursehub.hriddhi.lms.data.repository.PresenceRepository
@@ -63,6 +64,7 @@ import javax.inject.Inject
 @HiltViewModel
 class AppRootViewModel @Inject constructor(
     private val authRepository: AuthRepository,
+    private val adminRepository: AdminRepository,
     private val preferences: UserPreferences,
     private val presenceRepository: PresenceRepository,
     connectivityMonitor: ConnectivityMonitor,
@@ -92,9 +94,13 @@ class AppRootViewModel @Inject constructor(
     }
 
     fun onAppForegrounded(isInitialLogin: Boolean = false) {
-        val uid = session.value?.userId ?: return
+        val active = session.value ?: return
+        val uid = active.userId
         viewModelScope.launch {
             presenceRepository.markOnline(uid, isLogin = isInitialLogin)
+            if (active.isAdmin) {
+                adminRepository.sendStaffPresenceHeartbeat(activeRoute = "Android App")
+            }
             if (!isInitialLogin) {
                 authRepository.verifySingleDeviceSessionNow()
             }
@@ -103,9 +109,13 @@ class AppRootViewModel @Inject constructor(
     }
 
     fun sendPresenceHeartbeat() {
-        val uid = session.value?.userId ?: return
+        val active = session.value ?: return
+        val uid = active.userId
         viewModelScope.launch {
             presenceRepository.sendHeartbeat(uid)
+            if (active.isAdmin) {
+                adminRepository.sendStaffPresenceHeartbeat(activeRoute = "Android App")
+            }
             authRepository.verifySingleDeviceSessionNow()
         }
     }
@@ -442,7 +452,14 @@ fun CourseHubAppRoot(
                                     )
                                 }
                                 composable(Routes.SUPER_ADMIN) {
-                                    SuperAdminScreen(onBack = { navController.popBackStack() })
+                                    SuperAdminScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onOpenAdminTab = { tabName ->
+                                            requestedAdminTab = tabName
+                                            navController.popBackStack()
+                                            jumpToTab(3)
+                                        }
+                                    )
                                 }
                                 composable(Routes.NOTIFICATIONS) {
                                     NotificationsScreen(

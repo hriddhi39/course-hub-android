@@ -243,6 +243,13 @@ data class AnnouncementDto(
     @SerialName("target_scope") val targetScope: String = "all",
     @SerialName("course_id") val courseId: String? = null,
     @SerialName("is_pinned") val isPinned: Boolean = false,
+    val priority: String = "normal",
+    val status: String = "active",
+    @SerialName("publish_mode") val publishMode: String = "immediate",
+    @SerialName("duration_preset") val durationPreset: String = "indefinite",
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("view_count") val viewCount: Int = 0,
+    @SerialName("unique_reader_count") val uniqueReaderCount: Int = 0,
     @SerialName("created_at") val createdAt: String = ""
 )
 
@@ -330,11 +337,24 @@ data class SecurityEventDto(
 @Serializable data class AdminCoursesResponse(val courses: List<CourseDto> = emptyList(), val subjects: List<CourseSubjectDto> = emptyList(), val modules: List<CourseModuleDto> = emptyList(), val lessons: List<LessonDto> = emptyList(), val categories: List<CourseCategoryDto> = emptyList())
 @Serializable data class AdminEnrollmentsResponse(val enrollments: List<EnrollmentDto> = emptyList())
 @Serializable data class AdminDocumentsResponse(val documents: List<DocumentDto> = emptyList())
-@Serializable data class AdminAuditLogsResponse(val logs: List<AdminAuditLogDto> = emptyList(), val securityEvents: List<SecurityEventDto> = emptyList())
+@Serializable data class AdminAuditLogsResponse(val logs: List<AdminAuditLogDto> = emptyList(), val totalCount: Int = 0, val page: Int = 1, val pageSize: Int = 100, val securityEvents: List<SecurityEventDto> = emptyList())
 @Serializable data class AdminSettingsResponse(val settings: PlatformSettingsDto)
 @Serializable data class AdminAnnouncementResponse(val announcement: AnnouncementDto? = null, val notifiedCount: Int = 0)
 @Serializable data class AdminRoleRequest(val userId: String, val role: String, val mode: String = "add")
-@Serializable data class AdminAnnouncementRequest(val title: String, val content: String, val targetScope: String = "all", val courseId: String? = null)
+@Serializable
+data class AdminAnnouncementRequest(
+    val action: String = "create",
+    val id: String? = null,
+    val title: String = "",
+    val content: String = "",
+    val targetScope: String = "all",
+    val courseId: String? = null,
+    val targetCourseIds: List<String> = emptyList(),
+    val priority: String = "normal",
+    val publishMode: String = "immediate",
+    val durationPreset: String = "indefinite",
+    val isPinned: Boolean = false
+)
 @Serializable data class AdminEnrollmentRequest(
     val userId: String,
     val courseId: String,
@@ -462,4 +482,248 @@ data class StudentLiveActivityDto(
     @SerialName("last_watched_at") val lastWatchedAt: String? = null,
     @SerialName("updated_at") val updatedAt: String = "",
     val profiles: ProfileMiniDto? = null
+)
+
+// ============================================================================
+// Enterprise Parity DTOs (v2.7.0):
+// 1-Click App Updates, Custom RBAC, Staff Activity, Announcement Lifecycle,
+// Chat Read Receipts & Moderation
+// ============================================================================
+
+@Serializable
+data class AdminAppReleaseDto(
+    val id: String = "",
+    val platform: String = "android",
+    @SerialName("version_number") val versionNumber: String = "",
+    @SerialName("build_number") val buildNumber: Int = 0,
+    @SerialName("release_title") val releaseTitle: String = "",
+    @SerialName("release_notes") val releaseNotes: String = "",
+    @SerialName("apk_download_url") val apkDownloadUrl: String? = null,
+    @SerialName("sha256_checksum") val sha256Checksum: String? = null,
+    @SerialName("release_date") val releaseDate: String = "",
+    @SerialName("update_mode") val updateMode: String = "normal",
+    @SerialName("mandatory_reason") val mandatoryReason: String? = null,
+    val status: String = "draft",
+    @SerialName("is_available") val isAvailable: Boolean = true
+)
+
+@Serializable
+data class GithubAndroidReleaseInfoDto(
+    val releaseId: Long = 0L,
+    val tagName: String = "",
+    val versionNumber: String = "",
+    val buildNumber: Int? = null,
+    val releaseTitle: String = "",
+    val releaseNotes: String = "",
+    val publishedAt: String = "",
+    val htmlUrl: String = "",
+    val assetId: Long? = null,
+    val assetName: String? = null,
+    val assetSizeBytes: Long? = null,
+    val sha256Checksum: String? = null,
+    val hasMandatoryTag: Boolean = false
+)
+
+@Serializable
+data class GithubStatusDto(
+    val configured: Boolean = false,
+    val repo: String = "",
+    val release: GithubAndroidReleaseInfoDto? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class UpdateAdoptionSummaryDto(
+    val pending: Int = 0,
+    val verified: Int = 0,
+    val failed: Int = 0
+)
+
+@Serializable
+data class AdminUpdatesResponse(
+    val migration013Ready: Boolean = true,
+    val serverWebVersion: String = "",
+    val serverWebBuild: Int = 0,
+    val releases: List<AdminAppReleaseDto> = emptyList(),
+    val adoptionSummary: UpdateAdoptionSummaryDto = UpdateAdoptionSummaryDto(),
+    val githubStatus: GithubStatusDto? = null,
+    val activeAndroidRelease: AdminAppReleaseDto? = null
+)
+
+@Serializable
+data class AdminUpdateActionRequest(
+    val action: String,
+    val id: String? = null,
+    val updateMode: String? = null,
+    val mandatoryReason: String? = null,
+    val syncGithub: Boolean? = null,
+    val status: String? = null,
+    val isAvailable: Boolean? = null
+)
+
+@Serializable
+data class AdminUpdateActionResponse(
+    val ok: Boolean = true,
+    val release: AdminAppReleaseDto? = null,
+    val restored: AdminAppReleaseDto? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class RbacPermissionMetaDto(
+    val key: String = "",
+    val label: String = "",
+    val category: String = "",
+    val risk: String = "low"
+)
+
+@Serializable
+data class RbacRoleDto(
+    val roleKey: String = "",
+    val displayName: String = "",
+    val description: String = "",
+    val isSystem: Boolean = false,
+    val isCustom: Boolean = false,
+    val hierarchyRank: Int = 10,
+    val permissions: List<String> = emptyList()
+)
+
+@Serializable
+data class RbacUserSummaryDto(
+    val id: String = "",
+    @SerialName("full_name") val fullName: String = "",
+    val email: String = "",
+    val status: String = "active",
+    val roles: List<String> = emptyList(),
+    val customRoles: List<String> = emptyList()
+)
+
+@Serializable
+data class AdminRbacResponse(
+    val migrationReady: Boolean = false,
+    val catalog: List<RbacPermissionMetaDto> = emptyList(),
+    val roles: List<RbacRoleDto> = emptyList(),
+    val users: List<RbacUserSummaryDto> = emptyList()
+)
+
+@Serializable
+data class AdminRbacActionRequest(
+    val action: String,
+    val roleKey: String? = null,
+    val displayName: String? = null,
+    val description: String? = null,
+    val permissions: List<String>? = null,
+    val userId: String? = null
+)
+
+@Serializable
+data class StaffPresenceItemDto(
+    val id: String = "",
+    @SerialName("full_name") val fullName: String = "",
+    val email: String = "",
+    @SerialName("account_status") val accountStatus: String = "active",
+    val roles: List<String> = emptyList(),
+    val customRoles: List<String> = emptyList(),
+    val presenceStatus: String = "offline",
+    val activeRoute: String? = null,
+    val deviceLabel: String? = null,
+    val lastActiveAt: String? = null,
+    val lastLoginAt: String? = null,
+    val activeSessionsCount: Int = 0
+)
+
+@Serializable
+data class StaffResourceAssignmentDto(
+    val id: String = "",
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("resource_type") val resourceType: String = "",
+    @SerialName("resource_id") val resourceId: String = "",
+    val notes: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class StaffCourseMiniDto(
+    val id: String = "",
+    val title: String = ""
+)
+
+@Serializable
+data class AdminStaffActivityResponse(
+    val migration010Ready: Boolean = true,
+    val staff: List<StaffPresenceItemDto> = emptyList(),
+    val resourceAssignments: List<StaffResourceAssignmentDto> = emptyList(),
+    val courses: List<StaffCourseMiniDto> = emptyList()
+)
+
+@Serializable
+data class StaffActivityActionRequest(
+    val action: String,
+    val activeRoute: String? = null,
+    val deviceLabel: String? = null,
+    val isIdle: Boolean? = null,
+    val userId: String? = null,
+    val resourceType: String? = null,
+    val resourceId: String? = null,
+    val assignmentId: String? = null,
+    val notes: String? = null
+)
+
+@Serializable
+data class AnnouncementAnalyticsDto(
+    val total: Int = 0,
+    val active: Int = 0,
+    val scheduled: Int = 0,
+    val draft: Int = 0,
+    val expired: Int = 0,
+    val archived: Int = 0,
+    val totalViews: Int = 0,
+    val totalUniqueReaders: Int = 0
+)
+
+@Serializable
+data class AdminAnnouncementsListResponse(
+    val migration011Ready: Boolean = true,
+    val announcements: List<AnnouncementDto> = emptyList(),
+    val analytics: AnnouncementAnalyticsDto? = null
+)
+
+@Serializable
+data class MessageReceiptDto(
+    val id: String = "",
+    @SerialName("message_id") val messageId: String = "",
+    @SerialName("conversation_id") val conversationId: String = "",
+    @SerialName("recipient_id") val recipientId: String = "",
+    val status: String = "SENT",
+    @SerialName("delivered_at") val deliveredAt: String? = null,
+    @SerialName("seen_at") val seenAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class ChatReceiptsResponse(
+    val migration012Ready: Boolean = true,
+    val receipts: List<MessageReceiptDto> = emptyList()
+)
+
+@Serializable
+data class ReceiptEventPayload(
+    val messageId: String,
+    val conversationId: String,
+    val eventType: String,
+    val eventTime: String? = null
+)
+
+@Serializable
+data class ChatReceiptsBatchRequest(
+    val events: List<ReceiptEventPayload>
+)
+
+@Serializable
+data class AdminChatModerationRequest(
+    val action: String,
+    val messageId: String? = null,
+    val conversationId: String? = null,
+    val reason: String? = null
 )
