@@ -24,7 +24,7 @@ import javax.inject.Singleton
         PendingActionEntity::class,
         ChatDraftEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class CourseHubDatabase : RoomDatabase() {

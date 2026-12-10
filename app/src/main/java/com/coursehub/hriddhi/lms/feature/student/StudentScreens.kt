@@ -28,7 +28,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -210,6 +215,7 @@ fun StudentDashboardScreen(
     val unreadNotifs by viewModel.unreadNotifications.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
+    val isEmeraldAurora = LocalGlassUiStyle.current == GlassUiStyle.EMERALD_AURORA
     val privacyBlur = LocalPrivacyBlur.current
     val triggerHaptic = rememberSafeHaptic()
     val profile = session?.profile
@@ -264,7 +270,7 @@ fun StudentDashboardScreen(
                                 text = "STUDENT WORKSPACE • ID ${(session?.userId ?: "").take(8).uppercase()}",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = CourseHubPalette.AuroraLime,
+                                color = if (isEmeraldAurora) CourseHubPalette.EmeraldSilverGrey else CourseHubPalette.AuroraLime,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -289,7 +295,7 @@ fun StudentDashboardScreen(
                     if (session?.isAdmin == true) {
                         GlassBadge(
                             text = session?.primaryRoleLabel ?: "Admin",
-                            color = CourseHubPalette.AuroraViolet,
+                            color = if (isEmeraldAurora) CourseHubPalette.EmeraldChampagne else CourseHubPalette.AuroraViolet,
                             modifier = Modifier.clickable {
                                 triggerHaptic(HapticFeedbackType.TextHandleMove)
                                 onOpenAdmin()
@@ -346,7 +352,7 @@ fun StudentDashboardScreen(
             item {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Campaign, contentDescription = null, tint = CourseHubPalette.AuroraLime)
+                        Icon(Icons.Rounded.Campaign, contentDescription = null, tint = if (isEmeraldAurora) CourseHubPalette.EmeraldMint else CourseHubPalette.AuroraLime)
                         Spacer(Modifier.width(10.dp))
                         Text(banner, style = MaterialTheme.typography.bodyMedium, color = glass.textPrimary)
                     }
@@ -355,56 +361,77 @@ fun StudentDashboardScreen(
         }
 
         item {
-            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Progress Statistics", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                        Text(
-                            "My Courses →",
-                            color = glass.accentPrimary,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                    onOpenMyCourses()
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        CircularProgressRing(percent = avgProgress, size = 96.dp)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                            StatMiniBox(
-                                label = "Active Courses",
-                                value = enrolled.size,
+            val isEmerald = LocalGlassUiStyle.current == GlassUiStyle.EMERALD_AURORA
+            StaggeredGlassEntrance(index = 1) {
+                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Progress Statistics", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                            Text(
+                                "My Courses →",
                                 color = glass.accentPrimary,
-                                onClick = onOpenMyCourses
-                            )
-                            StatMiniBox(
-                                label = "Lessons Done",
-                                value = totalCompletedLessons,
-                                color = CourseHubPalette.AuroraLime,
-                                onClick = {
-                                    val firstCourse = enrolled.firstOrNull()
-                                    if (firstCourse != null) onOpenCourse(firstCourse.id, null)
-                                    else onOpenMyCourses()
-                                }
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                        onOpenMyCourses()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
                             )
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        StatusMiniPill(enrolled.size, "Active", CourseHubPalette.AuroraLime, Modifier.weight(1f), onClick = onOpenMyCourses)
-                        StatusMiniPill(completedCourses.size, "Done", glass.accentPrimary, Modifier.weight(1f), onClick = onOpenMyCourses)
-                        StatusMiniPill(pendingCourses.size, "Pending", CourseHubPalette.AuroraViolet, Modifier.weight(1f), onClick = onOpenMyCourses)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            CircularProgressRing(percent = avgProgress, size = 96.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                StatMiniBox(
+                                    label = "Active Courses",
+                                    value = enrolled.size,
+                                    color = if (isEmerald) CourseHubPalette.EmeraldMint else glass.accentPrimary,
+                                    onClick = onOpenMyCourses
+                                )
+                                StatMiniBox(
+                                    label = "Lessons Done",
+                                    value = totalCompletedLessons,
+                                    color = if (isEmerald) CourseHubPalette.EmeraldChampagne else CourseHubPalette.AuroraLime,
+                                    onClick = {
+                                        val firstCourse = enrolled.firstOrNull()
+                                        if (firstCourse != null) onOpenCourse(firstCourse.id, null)
+                                        else onOpenMyCourses()
+                                    }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            StatusMiniPill(
+                                enrolled.size,
+                                "Active",
+                                if (isEmerald) CourseHubPalette.EmeraldMint else CourseHubPalette.AuroraLime,
+                                Modifier.weight(1f),
+                                onClick = onOpenMyCourses
+                            )
+                            StatusMiniPill(
+                                completedCourses.size,
+                                "Done",
+                                if (isEmerald) CourseHubPalette.EmeraldCyanRing else glass.accentPrimary,
+                                Modifier.weight(1f),
+                                onClick = onOpenMyCourses
+                            )
+                            StatusMiniPill(
+                                pendingCourses.size,
+                                "Pending",
+                                if (isEmerald) CourseHubPalette.EmeraldActiveGold else CourseHubPalette.AuroraViolet,
+                                Modifier.weight(1f),
+                                onClick = onOpenMyCourses
+                            )
+                        }
                     }
                 }
             }
@@ -445,7 +472,7 @@ fun StudentDashboardScreen(
                 }
                 LiquidGlassCard(onClick = onOpenDocuments, modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Description, contentDescription = null, tint = CourseHubPalette.AuroraViolet)
+                        Icon(Icons.Rounded.Description, contentDescription = null, tint = if (isEmeraldAurora) CourseHubPalette.EmeraldChampagne else CourseHubPalette.AuroraViolet)
                         Spacer(Modifier.width(8.dp))
                         Text("Doc Vault", color = glass.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
@@ -481,7 +508,7 @@ fun StudentDashboardScreen(
             item {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassBadge("Continue Learning", CourseHubPalette.AuroraLime)
+                        GlassBadge("Continue Learning", if (isEmeraldAurora) CourseHubPalette.EmeraldMint else CourseHubPalette.AuroraLime)
                         Text("No Active Courses Yet", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                         Text(
                             "Visit the Marketplace to choose a course and contact our enrollment desk. Once verified, your classroom unlocks immediately.",
@@ -555,7 +582,9 @@ fun StudentDashboardScreen(
 @Composable
 private fun StatMiniBox(label: String, value: Int, color: Color, onClick: () -> Unit) {
     val glass = LocalGlassColors.current
-    val isWaterRipple = LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE
+    val uiStyle = LocalGlassUiStyle.current
+    val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
+    val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
     val triggerHaptic = rememberSafeHaptic()
     val shape = RoundedCornerShape(16.dp)
     Row(
@@ -565,30 +594,47 @@ private fun StatMiniBox(label: String, value: Int, color: Color, onClick: () -> 
             .fillMaxWidth()
             .clip(shape)
             .background(
-                if (isWaterRipple) {
-                    Brush.verticalGradient(
+                when {
+                    isEmeraldAurora -> {
+                        val isWarm = color == CourseHubPalette.EmeraldChampagne || color == CourseHubPalette.EmeraldActiveGold
+                        val tintBg = if (isWarm) CourseHubPalette.EmeraldSubCardBronze else CourseHubPalette.EmeraldSubCardGreen
+                        Brush.linearGradient(
+                            listOf(
+                                tintBg.copy(alpha = 0.88f),
+                                color.copy(alpha = 0.14f)
+                            )
+                        )
+                    }
+                    isWaterRipple -> Brush.verticalGradient(
                         listOf(
                             Color.White.copy(alpha = 0.18f),
                             glass.elevatedSurface.copy(alpha = 0.42f)
                         )
                     )
-                } else {
-                    val flat = glass.elevatedSurface.copy(alpha = 0.6f)
-                    Brush.verticalGradient(listOf(flat, flat))
+                    else -> {
+                        val flat = glass.elevatedSurface.copy(alpha = 0.6f)
+                        Brush.verticalGradient(listOf(flat, flat))
+                    }
                 }
             )
             .border(
                 1.dp,
-                if (isWaterRipple) {
-                    Brush.linearGradient(
+                when {
+                    isEmeraldAurora -> Brush.linearGradient(
+                        listOf(
+                            color.copy(alpha = 0.56f),
+                            color.copy(alpha = 0.22f),
+                            color.copy(alpha = 0.40f)
+                        )
+                    )
+                    isWaterRipple -> Brush.linearGradient(
                         listOf(
                             Color.White.copy(alpha = 0.62f),
                             color.copy(alpha = 0.42f),
                             Color.White.copy(alpha = 0.22f)
                         )
                     )
-                } else {
-                    Brush.linearGradient(listOf(glass.glassBorder, glass.glassBorder))
+                    else -> Brush.linearGradient(listOf(glass.glassBorder, glass.glassBorder))
                 },
                 shape
             )
@@ -610,7 +656,9 @@ private fun StatMiniBox(label: String, value: Int, color: Color, onClick: () -> 
 @Composable
 private fun StatusMiniPill(count: Int, label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val glass = LocalGlassColors.current
-    val isWaterRipple = LocalGlassUiStyle.current == GlassUiStyle.WATER_RIPPLE
+    val uiStyle = LocalGlassUiStyle.current
+    val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
+    val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
     val triggerHaptic = rememberSafeHaptic()
     val shape = RoundedCornerShape(16.dp)
     Column(
@@ -618,30 +666,44 @@ private fun StatusMiniPill(count: Int, label: String, color: Color, modifier: Mo
         modifier = modifier
             .clip(shape)
             .background(
-                if (isWaterRipple) {
-                    Brush.verticalGradient(
+                when {
+                    isEmeraldAurora -> {
+                        val isWarm = color == CourseHubPalette.EmeraldChampagne || color == CourseHubPalette.EmeraldActiveGold
+                        val basePill = if (isWarm) CourseHubPalette.EmeraldSubCardBronze else CourseHubPalette.EmeraldSubCardGreen
+                        Brush.verticalGradient(
+                            listOf(
+                                basePill.copy(alpha = 0.86f),
+                                color.copy(alpha = 0.12f)
+                            )
+                        )
+                    }
+                    isWaterRipple -> Brush.verticalGradient(
                         listOf(
                             Color.White.copy(alpha = 0.16f),
                             color.copy(alpha = 0.16f),
                             color.copy(alpha = 0.08f)
                         )
                     )
-                } else {
-                    Brush.verticalGradient(listOf(color.copy(alpha = 0.14f), color.copy(alpha = 0.14f)))
+                    else -> Brush.verticalGradient(listOf(color.copy(alpha = 0.14f), color.copy(alpha = 0.14f)))
                 }
             )
             .border(
                 1.dp,
-                if (isWaterRipple) {
-                    Brush.linearGradient(
+                when {
+                    isEmeraldAurora -> Brush.linearGradient(
+                        listOf(
+                            color.copy(alpha = 0.48f),
+                            color.copy(alpha = 0.20f)
+                        )
+                    )
+                    isWaterRipple -> Brush.linearGradient(
                         listOf(
                             Color.White.copy(alpha = 0.62f),
                             color.copy(alpha = 0.56f),
                             Color.White.copy(alpha = 0.22f)
                         )
                     )
-                } else {
-                    Brush.linearGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.35f)))
+                    else -> Brush.linearGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.35f)))
                 },
                 shape
             )
@@ -671,6 +733,9 @@ fun MyCoursesScreen(
     val glass = LocalGlassColors.current
     val active = remember(allCourses) { allCourses.filter { it.isEnrolled && it.progressPercent < 100.0 } }
     val completed = remember(allCourses) { allCourses.filter { it.isEnrolled && it.progressPercent >= 100.0 } }
+    val freeAvailable = remember(allCourses) {
+        allCourses.filter { !it.isEnrolled && it.isFree && it.publicationStatus == "published" }
+    }
     val pending = remember(allCourses) { allCourses.filter { it.enrollmentStatus == "pending" } }
 
     LazyColumn(
@@ -695,6 +760,10 @@ fun MyCoursesScreen(
                     onClick = { viewModel.refresh(showToast = true) }
                 )
             }
+        }
+        if (freeAvailable.isNotEmpty()) {
+            item { Text("Free Courses (${freeAvailable.size})", style = MaterialTheme.typography.titleMedium, color = CourseHubPalette.AuroraMint) }
+            items(freeAvailable, key = { "free_${it.id}" }) { c -> CourseGlassItem(c, onClick = { onOpenCourse(c.id, null) }) }
         }
         item { Text("Active Courses (${active.size})", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary) }
         if (active.isEmpty()) {
@@ -730,22 +799,24 @@ fun MarketplaceScreen(
     val glass = LocalGlassColors.current
     val triggerHaptic = rememberSafeHaptic()
     var selectedFilter by remember { mutableStateOf("All") }
-    val filters = listOf("All", "Enrolled", "Featured", "Beginner", "Intermediate", "Advanced")
+    val filters = listOf("All", "Free", "Enrolled", "Featured", "Beginner", "Intermediate", "Advanced")
 
     val filtered = remember(courses, query, selectedFilter) {
         courses.filter { c ->
+            val isVisible = c.publicationStatus == "published" || c.isEnrolled
             val matchesQuery = query.isBlank() ||
                 c.title.contains(query, ignoreCase = true) ||
                 c.instructorName.contains(query, ignoreCase = true)
             val matchesFilter = when (selectedFilter) {
-                "Enrolled" -> c.isEnrolled
+                "Free" -> c.isFree
+                "Enrolled" -> c.isEnrolled || (c.isFree && c.publicationStatus == "published")
                 "Featured" -> c.isFeatured
                 "Beginner" -> c.level.equals("beginner", ignoreCase = true)
                 "Intermediate" -> c.level.equals("intermediate", ignoreCase = true)
                 "Advanced" -> c.level.equals("advanced", ignoreCase = true)
                 else -> true
             }
-            matchesQuery && matchesFilter
+            isVisible && matchesQuery && matchesFilter
         }
     }
 
@@ -804,6 +875,7 @@ fun CourseGlassItem(
     onClick: () -> Unit
 ) {
     val glass = LocalGlassColors.current
+    val isEmerald = LocalGlassUiStyle.current == GlassUiStyle.EMERALD_AURORA
     LiquidGlassCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!course.thumbnailUrl.isNullOrBlank()) {
@@ -818,16 +890,22 @@ fun CourseGlassItem(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (course.isEnrolled) {
-                    GlassBadge("Unlocked", CourseHubPalette.AuroraLime)
-                } else {
-                    val displayPrice = course.discountedPrice ?: course.price
-                    GlassBadge(
-                        if (displayPrice <= 0) "Free" else "${course.currency} ${displayPrice.toInt()}",
-                        glass.accentPrimary
-                    )
+                when {
+                    course.isFree -> {
+                        GlassBadge("FREE", CourseHubPalette.AuroraMint)
+                    }
+                    course.isEnrolled -> {
+                        GlassBadge("Unlocked", if (isEmerald) CourseHubPalette.EmeraldMint else CourseHubPalette.AuroraLime)
+                    }
+                    else -> {
+                        val displayPrice = course.discountedPrice ?: course.price
+                        GlassBadge(
+                            if (displayPrice <= 0) "Free" else "${course.currency} ${displayPrice.toInt()}",
+                            glass.accentPrimary
+                        )
+                    }
                 }
-                GlassBadge(course.level.uppercase(), CourseHubPalette.AuroraViolet)
+                GlassBadge(course.level.uppercase(), if (isEmerald) CourseHubPalette.EmeraldChampagne else CourseHubPalette.AuroraViolet)
             }
             Text(
                 text = course.title,
@@ -848,11 +926,11 @@ fun CourseGlassItem(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Progress", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
-                        Text("${course.progressPercent.toInt()}%", style = MaterialTheme.typography.labelMedium, color = CourseHubPalette.AuroraLime)
+                        Text("${course.progressPercent.toInt()}%", style = MaterialTheme.typography.labelMedium, color = if (isEmerald) CourseHubPalette.EmeraldMint else CourseHubPalette.AuroraLime)
                     }
                     LinearProgressIndicator(
                         progress = { (course.progressPercent / 100.0).toFloat().coerceIn(0f, 1f) },
-                        color = CourseHubPalette.AuroraLime,
+                        color = if (isEmerald) CourseHubPalette.EmeraldMint else CourseHubPalette.AuroraLime,
                         trackColor = glass.glassBorder,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -911,7 +989,10 @@ fun CourseDetailAndClassroomScreen(
     val docs by viewModel.observeCourseDocs(courseId).collectAsState(initial = emptyList())
     val notes by viewModel.lessonNotes.collectAsState()
 
-    var selectedLessonId by remember(courseId, initialLessonId) { mutableStateOf(initialLessonId) }
+    // Step-by-Step Navigation: only open a video immediately if explicitly requested via initialLessonId
+    var selectedLessonId by remember(courseId, initialLessonId) {
+        mutableStateOf(initialLessonId?.takeIf { it.isNotBlank() })
+    }
     var selectedSubjectId by remember(courseId) { mutableStateOf<String?>(null) }
     var selectedChapterId by remember(courseId) { mutableStateOf<String?>(null) }
     var didAutoLocateInitial by remember(courseId, initialLessonId) { mutableStateOf(false) }
@@ -936,16 +1017,14 @@ fun CourseDetailAndClassroomScreen(
     }
 
     LaunchedEffect(lessons, initialLessonId) {
-        if (lessons.isNotEmpty() && (selectedLessonId == null || lessons.none { it.id == selectedLessonId })) {
-            val target = lessons.firstOrNull { it.id == initialLessonId }
-                ?: lessons.firstOrNull { it.id == course?.lastLessonId }
-                ?: lessons.firstOrNull { !it.isLocked }
-                ?: lessons.first()
-            selectedLessonId = target.id
+        // Clear stale selection if the currently selected lesson was removed
+        if (selectedLessonId != null && lessons.isNotEmpty() && lessons.none { it.id == selectedLessonId }) {
+            selectedLessonId = null
         }
-        // If opened with an explicit initialLessonId (e.g. from Bookmark or Continue Learning), drill right to its chapter
+        // Only auto-open & locate a lecture when explicitly opened via initialLessonId (e.g. Bookmark)
         if (!didAutoLocateInitial && !initialLessonId.isNullOrBlank() && lessons.isNotEmpty()) {
             lessons.firstOrNull { it.id == initialLessonId }?.let { target ->
+                selectedLessonId = target.id
                 selectedSubjectId = target.subjectId
                 selectedChapterId = target.moduleId
                 didAutoLocateInitial = true
@@ -1034,17 +1113,31 @@ fun CourseDetailAndClassroomScreen(
     fun stepBackOrExit() {
         when {
             isVideoFullscreen -> isVideoFullscreen = false
+            selectedLessonId != null -> {
+                selectedLessonId = null
+                focusMode = false
+                viewModel.clearWatchingState()
+            }
             selectedChapterId != null -> selectedChapterId = null
             selectedSubjectId != null -> selectedSubjectId = null
             else -> onBack()
         }
     }
 
-    BackHandler(enabled = isVideoFullscreen || selectedChapterId != null || selectedSubjectId != null) {
+    BackHandler(
+        enabled = isVideoFullscreen || selectedLessonId != null || selectedChapterId != null || selectedSubjectId != null
+    ) {
         stepBackOrExit()
     }
 
-    val hasAccess = course?.isEnrolled == true || session?.isAdmin == true
+    val hasAccess = course?.isEnrolled == true ||
+        (course?.isFree == true && course.publicationStatus == "published") ||
+        session?.isAdmin == true
+    val resumeCandidate = remember(lessons, course?.lastLessonId, hasAccess) {
+        val last = course?.lastLessonId?.let { id -> lessons.firstOrNull { it.id == id } }
+            ?: lessons.firstOrNull { it.lastPositionSeconds > 0 && !it.isCompleted }
+        last?.takeIf { (hasAccess || it.isPreview) && !it.isLocked }
+    }
     val activeIndex = lessons.indexOfFirst { it.id == activeLesson?.id }
     val completedLessonsCount = remember(lessons) { lessons.count { it.isCompleted } }
     val isBookmarked by (activeLesson?.id?.let { viewModel.isLessonBookmarked(it) } ?: flowOf(false))
@@ -1258,8 +1351,13 @@ fun CourseDetailAndClassroomScreen(
                                         }
                                     }
                                 }
-                                activeLesson.description?.takeIf { it.isNotBlank() }?.let {
-                                    Text(it, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                                activeLesson.description?.takeIf { it.isNotBlank() }?.let { rawDesc ->
+                                    LinkifiedDescriptionText(
+                                        text = rawDesc,
+                                        textColor = glass.textSecondary,
+                                        linkColor = glass.accentPrimary,
+                                        onOpenUrl = { url -> openExternalSlideUrl(url) }
+                                    )
                                 }
 
                                 // Lecture-attached Slide (Google Drive Link or Direct PDF)
@@ -1350,6 +1448,76 @@ fun CourseDetailAndClassroomScreen(
                                 ) {
                                     Text("Email $contactEmail", color = glass.accentPrimary)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (!focusMode && activeLesson == null && resumeCandidate != null) {
+                    item(key = "resume_last_lecture") {
+                        LiquidGlassCard(
+                            onClick = {
+                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                selectedSubjectId = resumeCandidate.subjectId
+                                selectedChapterId = resumeCandidate.moduleId
+                                selectedLessonId = resumeCandidate.id
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayCircle,
+                                    contentDescription = "Resume",
+                                    tint = glass.accentPrimary,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Resume Last Lecture",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.accentPrimary
+                                    )
+                                    Text(
+                                        resumeCandidate.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = glass.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = glass.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!focusMode && activeLesson == null && !course?.description.isNullOrBlank()) {
+                    item(key = "course_overview_desc") {
+                        LiquidGlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "About This Course",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = glass.accentPrimary
+                                )
+                                LinkifiedDescriptionText(
+                                    text = course?.description.orEmpty(),
+                                    textColor = glass.textSecondary,
+                                    linkColor = glass.accentPrimary,
+                                    onOpenUrl = { url -> openExternalSlideUrl(url) }
+                                )
                             }
                         }
                     }
@@ -1766,4 +1934,63 @@ fun CourseDetailAndClassroomScreen(
             }
         )
     }
+}
+
+private val URL_EXTRACT_REGEX = Regex("""(https?://[^\s<>"']+|www\.[^\s<>"']+)""", RegexOption.IGNORE_CASE)
+
+@Composable
+private fun LinkifiedDescriptionText(
+    text: String,
+    textColor: Color,
+    linkColor: Color,
+    onOpenUrl: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val annotated = remember(text, linkColor) {
+        buildAnnotatedString {
+            var cursor = 0
+            for (match in URL_EXTRACT_REGEX.findAll(text)) {
+                val start = match.range.first
+                if (start > cursor) {
+                    append(text.substring(cursor, start))
+                }
+                var rawUrl = match.value
+                var trailing = ""
+                while (rawUrl.isNotEmpty() && rawUrl.last() in charArrayOf('.', ',', '!', '?', ';', ':', ')', ']')) {
+                    trailing = rawUrl.last() + trailing
+                    rawUrl = rawUrl.dropLast(1)
+                }
+                val href = if (rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true)) {
+                    rawUrl
+                } else {
+                    "https://$rawUrl"
+                }
+                val linkAnnotation = LinkAnnotation.Url(
+                    url = href,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = TextDecoration.Underline
+                        )
+                    ),
+                    linkInteractionListener = { onOpenUrl(href) }
+                )
+                pushLink(linkAnnotation)
+                append(rawUrl)
+                pop()
+                if (trailing.isNotEmpty()) append(trailing)
+                cursor = match.range.last + 1
+            }
+            if (cursor < text.length) {
+                append(text.substring(cursor))
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = MaterialTheme.typography.bodyMedium,
+        color = textColor,
+        modifier = modifier
+    )
 }

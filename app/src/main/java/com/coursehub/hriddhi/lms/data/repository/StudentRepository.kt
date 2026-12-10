@@ -182,6 +182,7 @@ class StudentRepository @Inject constructor(
                 durationLabel = c.durationLabel,
                 publicationStatus = c.publicationStatus,
                 isFeatured = c.isFeatured,
+                isFree = c.isFree,
                 isEnrolled = status == "active",
                 enrollmentStatus = status,
                 progressPercent = prog?.progressPercent ?: 0.0,

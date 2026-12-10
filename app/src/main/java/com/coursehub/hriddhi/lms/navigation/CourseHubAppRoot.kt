@@ -28,7 +28,6 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.coursehub.hriddhi.lms.core.designsystem.*
-import com.coursehub.hriddhi.lms.core.designsystem.water.LiquidMotionTokens
 import com.coursehub.hriddhi.lms.core.network.ConnectivityMonitor
 import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
@@ -342,25 +341,25 @@ fun CourseHubAppRoot(
                                 startDestination = Routes.MAIN_TABS,
                                 enterTransition = {
                                     if (reducedNav) EnterTransition.None
-                                    else fadeIn(LiquidMotionTokens.pageEnterTween(260)) +
-                                        slideInHorizontally(LiquidMotionTokens.pageEnterTween()) { it / 6 } +
-                                        scaleIn(LiquidMotionTokens.pageEnterTween(), initialScale = 0.965f)
+                                    else fadeIn(CourseHubMotion.pageEnterTween(280)) +
+                                        slideInHorizontally(CourseHubMotion.pageEnterTween(340)) { it / 7 } +
+                                        scaleIn(CourseHubMotion.pageEnterTween(340), initialScale = 0.968f)
                                 },
                                 exitTransition = {
                                     if (reducedNav) ExitTransition.None
-                                    else fadeOut(LiquidMotionTokens.pageExitTween(220)) +
-                                        scaleOut(LiquidMotionTokens.pageExitTween(), targetScale = 0.968f)
+                                    else fadeOut(CourseHubMotion.pageExitTween(220)) +
+                                        scaleOut(CourseHubMotion.pageExitTween(260), targetScale = 0.972f)
                                 },
                                 popEnterTransition = {
                                     if (reducedNav) EnterTransition.None
-                                    else fadeIn(LiquidMotionTokens.pageEnterTween(240)) +
-                                        slideInHorizontally(LiquidMotionTokens.pageEnterTween(340)) { -it / 9 } +
-                                        scaleIn(LiquidMotionTokens.pageEnterTween(340), initialScale = 0.968f)
+                                    else fadeIn(CourseHubMotion.pageEnterTween(260)) +
+                                        slideInHorizontally(CourseHubMotion.pageEnterTween(320)) { -it / 9 } +
+                                        scaleIn(CourseHubMotion.pageEnterTween(320), initialScale = 0.972f)
                                 },
                                 popExitTransition = {
                                     if (reducedNav) ExitTransition.None
-                                    else fadeOut(LiquidMotionTokens.pageExitTween(200)) +
-                                        slideOutHorizontally(LiquidMotionTokens.pageExitTween(320)) { it / 6 }
+                                    else fadeOut(CourseHubMotion.pageExitTween(200)) +
+                                        slideOutHorizontally(CourseHubMotion.pageExitTween(280)) { it / 7 }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {

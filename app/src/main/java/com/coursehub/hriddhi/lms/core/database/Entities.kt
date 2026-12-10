@@ -20,6 +20,7 @@ data class CachedCourseEntity(
     val durationLabel: String,
     val publicationStatus: String,
     val isFeatured: Boolean,
+    val isFree: Boolean = false,
     val isEnrolled: Boolean,
     val enrollmentStatus: String, // none, pending, active, revoked
     val progressPercent: Double,

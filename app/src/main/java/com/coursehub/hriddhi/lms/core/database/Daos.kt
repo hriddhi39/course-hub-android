@@ -5,10 +5,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CourseDao {
-    @Query("SELECT * FROM cached_courses ORDER BY isEnrolled DESC, isFeatured DESC, title ASC")
+    @Query("SELECT * FROM cached_courses ORDER BY isEnrolled DESC, isFree DESC, isFeatured DESC, title ASC")
     fun observeAllCourses(): Flow<List<CachedCourseEntity>>
 
-    @Query("SELECT * FROM cached_courses WHERE isEnrolled = 1 ORDER BY updatedAtMs DESC")
+    @Query("SELECT * FROM cached_courses WHERE isEnrolled = 1 OR (isFree = 1 AND publicationStatus = 'published') ORDER BY updatedAtMs DESC")
     fun observeEnrolledCourses(): Flow<List<CachedCourseEntity>>
 
     @Query("SELECT * FROM cached_courses WHERE id = :courseId")

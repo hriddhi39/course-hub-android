@@ -82,6 +82,9 @@ interface CourseHubApi {
         @Part("allowDownload") allowDownload: RequestBody
     ): OkResponse
 
+    @PATCH("api/admin/documents")
+    suspend fun updateAdminDocument(@Body body: UpdateDocumentRequest): OkResponse
+
     @HTTP(method = "DELETE", path = "api/admin/documents", hasBody = true)
     suspend fun deleteAdminDocument(@Body body: DeleteDocumentRequest): OkResponse
 

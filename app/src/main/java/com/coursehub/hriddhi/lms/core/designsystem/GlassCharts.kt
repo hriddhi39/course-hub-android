@@ -43,6 +43,7 @@ fun CircularProgressRing(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassColors.current
+    val isEmeraldAurora = LocalGlassUiStyle.current == GlassUiStyle.EMERALD_AURORA
     val reducedMotion = LocalReducedMotion.current
     val privacyBlur = LocalPrivacyBlur.current
     val clamped = percent.coerceIn(0, 100)
@@ -74,12 +75,21 @@ fun CircularProgressRing(
             )
             drawArc(
                 brush = Brush.sweepGradient(
-                    listOf(
-                        glass.accentPrimary,
-                        CourseHubPalette.AuroraLime,
-                        glass.accentSecondary,
-                        glass.accentPrimary
-                    )
+                    if (isEmeraldAurora) {
+                        listOf(
+                            CourseHubPalette.EmeraldChampagne,
+                            CourseHubPalette.EmeraldMint,
+                            CourseHubPalette.EmeraldCyanRing,
+                            CourseHubPalette.EmeraldChampagne
+                        )
+                    } else {
+                        listOf(
+                            glass.accentPrimary,
+                            CourseHubPalette.AuroraLime,
+                            glass.accentSecondary,
+                            glass.accentPrimary
+                        )
+                    }
                 ),
                 startAngle = -90f,
                 sweepAngle = animatedSweep,
@@ -114,6 +124,7 @@ fun WeeklyActivityBarChart(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassColors.current
+    val isEmeraldAurora = LocalGlassUiStyle.current == GlassUiStyle.EMERALD_AURORA
     val reducedMotion = LocalReducedMotion.current
     val privacyBlur = LocalPrivacyBlur.current
     val triggerHaptic = rememberSafeHaptic()
@@ -222,7 +233,29 @@ fun WeeklyActivityBarChart(
                             .height((72f * animatedFraction).dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(
-                                if (isSelected) {
+                                if (isEmeraldAurora) {
+                                    when {
+                                        isSelected -> Brush.verticalGradient(
+                                            listOf(
+                                                CourseHubPalette.EmeraldChampagne,
+                                                CourseHubPalette.EmeraldMint,
+                                                CourseHubPalette.EmeraldTopLeft
+                                            )
+                                        )
+                                        isToday -> Brush.verticalGradient(
+                                            listOf(
+                                                CourseHubPalette.EmeraldActiveGold.copy(alpha = 0.88f),
+                                                CourseHubPalette.EmeraldAmberBronze.copy(alpha = 0.45f)
+                                            )
+                                        )
+                                        else -> Brush.verticalGradient(
+                                            listOf(
+                                                CourseHubPalette.EmeraldMidTeal.copy(alpha = 0.75f),
+                                                CourseHubPalette.EmeraldSubCardGreen.copy(alpha = 0.40f)
+                                            )
+                                        )
+                                    }
+                                } else if (isSelected) {
                                     Brush.verticalGradient(
                                         listOf(
                                             Color(0xFFFFFFFF),
@@ -275,6 +308,7 @@ fun EnrollmentGrowthLineChart(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassColors.current
+    val isEmeraldAurora = LocalGlassUiStyle.current == GlassUiStyle.EMERALD_AURORA
     val privacyBlur = LocalPrivacyBlur.current
     val triggerHaptic = rememberSafeHaptic()
 
@@ -401,7 +435,13 @@ fun EnrollmentGrowthLineChart(
 
             drawPath(
                 path = linePath,
-                color = Color.White,
+                brush = if (isEmeraldAurora) {
+                    Brush.horizontalGradient(
+                        listOf(CourseHubPalette.EmeraldMint, CourseHubPalette.EmeraldChampagne)
+                    )
+                } else {
+                    Brush.horizontalGradient(listOf(Color.White, Color.White))
+                },
                 style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
             )
 

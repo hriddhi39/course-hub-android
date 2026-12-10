@@ -25,6 +25,11 @@ enum class GlassAccentTint(val wire: String, val label: String) {
 }
 
 enum class GlassUiStyle(val wire: String, val label: String, val subtitle: String) {
+    EMERALD_AURORA(
+        "emerald_aurora",
+        "Emerald Aurora Glass",
+        "Dark Emerald, Cyan-Green & Champagne Gold Frosted Glass"
+    ),
     DARK_LIQUID_FLUID(
         "dark_liquid_fluid",
         "Dark Liquid Fluid Glass",
@@ -124,7 +129,7 @@ class UserPreferences @Inject constructor(
         val resolved = GlassUiStyle.fromWire(styleWire)
         context.dataStore.edit {
             it[Keys.UI_STYLE] = resolved.wire
-            if (resolved == GlassUiStyle.DARK_LIQUID_FLUID) {
+            if (resolved == GlassUiStyle.DARK_LIQUID_FLUID || resolved == GlassUiStyle.EMERALD_AURORA) {
                 it[Keys.DARK_THEME] = true
             }
         }

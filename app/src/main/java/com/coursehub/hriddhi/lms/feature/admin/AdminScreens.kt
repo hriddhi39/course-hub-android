@@ -412,6 +412,8 @@ class AdminViewModel @Inject constructor(
         thumbnailUrl: String,
         description: String,
         structureType: String = "single_subject",
+        isFree: Boolean = false,
+        publicationStatus: String = "published",
         createDefaultChapter: Boolean = true,
         onSuccess: () -> Unit = {}
     ) {
@@ -430,7 +432,9 @@ class AdminViewModel @Inject constructor(
                 instructorName = instructor,
                 level = level,
                 thumbnailUrl = thumbnailUrl.ifBlank { null },
-                structureType = structureType
+                structureType = structureType,
+                isFree = isFree,
+                publicationStatus = publicationStatus
             ).onSuccess { createdId ->
                 if (courseId == null && createDefaultChapter && structureType == "single_subject" && !createdId.isNullOrBlank()) {
                     runCatching { adminRepository.createModule(createdId, "General / All Classes", 0, null) }
@@ -443,6 +447,44 @@ class AdminViewModel @Inject constructor(
             }.onFailure { e ->
                 _uiState.update { it.copy(isSaving = false, error = e.message) }
             }
+        }
+    }
+
+    fun toggleCourseFree(courseId: String, nextIsFree: Boolean) {
+        val prev = _uiState.value.courses
+        _uiState.update { st ->
+            st.copy(courses = st.courses.map { if (it.id == courseId) it.copy(isFree = nextIsFree) else it })
+        }
+        viewModelScope.launch {
+            adminRepository.toggleCourseFree(courseId, nextIsFree)
+                .onSuccess {
+                    val msg = if (nextIsFree) "Course set to FREE ✓" else "Course set to PAID ✓"
+                    _uiState.update { it.copy(feedback = msg) }
+                    authRepository.emitToast(msg)
+                    syncLocalAppCachesInBackground()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(courses = prev, error = e.message) }
+                }
+        }
+    }
+
+    fun toggleCourseVisibility(courseId: String, nextStatus: String) {
+        val prev = _uiState.value.courses
+        _uiState.update { st ->
+            st.copy(courses = st.courses.map { if (it.id == courseId) it.copy(publicationStatus = nextStatus) else it })
+        }
+        viewModelScope.launch {
+            adminRepository.toggleCourseVisibility(courseId, nextStatus)
+                .onSuccess {
+                    val msg = if (nextStatus == "draft") "Course hidden ✓" else "Course visible ✓"
+                    _uiState.update { it.copy(feedback = msg) }
+                    authRepository.emitToast(msg)
+                    syncLocalAppCachesInBackground()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(courses = prev, error = e.message) }
+                }
         }
     }
 
@@ -628,6 +670,7 @@ class AdminViewModel @Inject constructor(
         title: String,
         youtubeUrl: String,
         isPreview: Boolean,
+        description: String? = null,
         slideUrl: String? = null,
         slideTitle: String? = null,
         slidePdfUri: Uri? = null,
@@ -672,6 +715,7 @@ class AdminViewModel @Inject constructor(
                 youtubeUrl = youtubeUrl,
                 isPreview = isPreview,
                 sortOrder = nextOrder,
+                description = description,
                 slideUrl = slideUrl,
                 slideTitle = slideTitle,
                 documentId = attachedDocId
@@ -695,6 +739,7 @@ class AdminViewModel @Inject constructor(
         title: String,
         youtubeUrl: String,
         isPreview: Boolean,
+        description: String? = null,
         slideUrl: String? = null,
         slideTitle: String? = null,
         existingDocumentId: String? = null,
@@ -737,6 +782,7 @@ class AdminViewModel @Inject constructor(
                 title = title,
                 youtubeUrl = youtubeUrl,
                 isPreview = isPreview,
+                description = description,
                 slideUrl = slideUrl,
                 slideTitle = slideTitle,
                 documentId = attachedDocId
@@ -848,6 +894,46 @@ class AdminViewModel @Inject constructor(
                 }
                 .onFailure { e ->
                     _uiState.update { it.copy(isUploading = false, error = e.message ?: "Document upload failed.") }
+                }
+        }
+    }
+
+    fun updateDocument(
+        docId: String,
+        title: String,
+        category: String,
+        courseId: String,
+        allowDownload: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (docId.isBlank() || title.isBlank() || courseId.isBlank()) {
+            _uiState.update { it.copy(error = "Document title and course are required.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true, error = null) }
+            adminRepository.updateDocument(docId, title, category, courseId, allowDownload)
+                .onSuccess {
+                    _uiState.update { st ->
+                        st.copy(
+                            isSaving = false,
+                            documents = st.documents.map {
+                                if (it.id == docId) it.copy(
+                                    title = title.trim(),
+                                    category = category.trim().ifBlank { "Lecture Notes" },
+                                    courseId = courseId,
+                                    allowDownload = allowDownload
+                                ) else it
+                            },
+                            feedback = "Document updated ✓"
+                        )
+                    }
+                    authRepository.emitToast("Document updated ✓")
+                    onSuccess()
+                    syncLocalAppCachesInBackground()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isSaving = false, error = e.message ?: "Could not update document.") }
                 }
         }
     }
@@ -1002,6 +1088,7 @@ fun AdminControlCenterScreen(
     var staffRoleFilter by remember { mutableStateOf("all") }
     var liveFilter by remember { mutableStateOf("All") }
     var pendingConfirm by remember { mutableStateOf<PendingConfirmAction?>(null) }
+    var editingDocument by remember { mutableStateOf<DocumentDto?>(null) }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
@@ -1974,7 +2061,7 @@ fun AdminControlCenterScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text(
@@ -1985,21 +2072,50 @@ fun AdminControlCenterScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${c.currency} ${c.price.toInt()} • $chapterCount ${if (chapterCount == 1) "Chapter" else "Chapters"} • $lectureCount ${if (lectureCount == 1) "Lecture" else "Lectures"}",
+                                        text = "${if (c.isFree) "FREE" else "${c.currency} ${c.price.toInt()}"} • $chapterCount ${if (chapterCount == 1) "Chapter" else "Chapters"} • $lectureCount ${if (lectureCount == 1) "Lecture" else "Lectures"}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = glass.textSecondary
                                     )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        val isHidden = c.publicationStatus != "published"
+                                        GlassBadge(
+                                            text = if (c.isFree) "FREE (Tap for Paid)" else "Paid (Tap for Free)",
+                                            color = if (c.isFree) CourseHubPalette.AuroraMint else glass.textSecondary,
+                                            modifier = Modifier.clickable {
+                                                triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                                viewModel.toggleCourseFree(c.id, !c.isFree)
+                                            }
+                                        )
+                                        if (isHidden) {
+                                            GlassBadge("HIDDEN", CourseHubPalette.AuroraAmber)
+                                        }
+                                    }
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                            val nextStatus = if (c.publicationStatus == "published") "draft" else "published"
+                                            viewModel.toggleCourseVisibility(c.id, nextStatus)
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (c.publicationStatus == "published") Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (c.publicationStatus == "published") "Hide course" else "Show course",
+                                            tint = if (c.publicationStatus == "published") CourseHubPalette.AuroraAmber else CourseHubPalette.AuroraMint,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                     IconButton(
                                         onClick = {
                                             triggerHaptic(HapticFeedbackType.TextHandleMove)
                                             editingCourse = c
                                             showCourseSheet = true
                                         },
-                                        modifier = Modifier.size(38.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit course", tint = glass.accentPrimary, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit course", tint = glass.accentPrimary, modifier = Modifier.size(19.dp))
                                     }
                                     IconButton(
                                         onClick = {
@@ -2121,17 +2237,29 @@ fun AdminControlCenterScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(doc.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                                Text("${doc.fileType.uppercase()} • ${doc.category}", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                                Text(
+                                    "${doc.fileType.uppercase()} • ${doc.category} • ${if (doc.allowDownload) "Offline OK" else "View-Only"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.textSecondary
+                                )
                             }
-                            IconButton(onClick = {
-                                pendingConfirm = PendingConfirmAction(
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = {
+                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                    editingDocument = doc
+                                }) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit document", tint = glass.accentPrimary)
+                                }
+                                IconButton(onClick = {
+                                    pendingConfirm = PendingConfirmAction(
                                     title = "Delete Document?",
                                     message = "Are you sure you want to permanently delete '${doc.title}'? Students will immediately lose access.",
                                     confirmLabel = "Delete Document",
-                                    onConfirm = { viewModel.deleteDocument(doc.id) }
-                                )
-                            }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete document", tint = CourseHubPalette.AuroraCoral)
+                                        onConfirm = { viewModel.deleteDocument(doc.id) }
+                                    )
+                                }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete document", tint = CourseHubPalette.AuroraCoral)
+                                }
                             }
                         }
                     }
@@ -2219,7 +2347,7 @@ fun AdminControlCenterScreen(
             isUploading = state.isUploading,
             isSaving = state.isSaving,
             onUploadThumb = { uri, onReady -> viewModel.uploadThumbnail(uri, onReady) },
-            onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, structureType, createDefaultChap ->
+            onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, structureType, isFree, createDefaultChap ->
                 viewModel.saveCourse(
                     courseId = editingCourse?.id,
                     title = title,
@@ -2230,6 +2358,8 @@ fun AdminControlCenterScreen(
                     thumbnailUrl = thumbUrl,
                     description = desc,
                     structureType = structureType,
+                    isFree = isFree,
+                    publicationStatus = editingCourse?.publicationStatus ?: "published",
                     createDefaultChapter = createDefaultChap
                 ) {
                     showCourseSheet = false
@@ -2267,6 +2397,65 @@ fun AdminControlCenterScreen(
         )
     }
 
+    editingDocument?.let { targetDoc ->
+        var editDocTitle by remember(targetDoc) { mutableStateOf(targetDoc.title) }
+        var editDocCategory by remember(targetDoc) { mutableStateOf(targetDoc.category) }
+        var editDocCourse by remember(targetDoc, state.courses) {
+            mutableStateOf(state.courses.firstOrNull { it.id == targetDoc.courseId } ?: state.courses.firstOrNull())
+        }
+        var editDocAllowDownload by remember(targetDoc) { mutableStateOf(targetDoc.allowDownload) }
+
+        AlertDialog(
+            onDismissRequest = { editingDocument = null },
+            title = { Text("Edit Document", color = glass.textPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassTextField(editDocTitle, { editDocTitle = it }, "Document Title")
+                    GlassTextField(editDocCategory, { editDocCategory = it }, "Chapter / Category")
+                    if (state.courses.isNotEmpty()) {
+                        GlassDropdownSelector(
+                            label = "Assigned Course",
+                            items = state.courses,
+                            selectedItem = editDocCourse,
+                            itemLabel = { it.title },
+                            onSelect = { editDocCourse = it }
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Allow Offline In-App Cache", color = glass.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                        LiquidDropletSwitch(checked = editDocAllowDownload, onCheckedChange = { editDocAllowDownload = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !state.isSaving && editDocTitle.isNotBlank() && editDocCourse != null,
+                    onClick = {
+                        viewModel.updateDocument(
+                            docId = targetDoc.id,
+                            title = editDocTitle,
+                            category = editDocCategory,
+                            courseId = editDocCourse?.id ?: targetDoc.courseId,
+                            allowDownload = editDocAllowDownload
+                        ) {
+                            editingDocument = null
+                        }
+                    }
+                ) { Text(if (state.isSaving) "Saving..." else "Save Changes") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingDocument = null }) {
+                    Text("Cancel", color = glass.textSecondary)
+                }
+            },
+            containerColor = glass.baseBg
+        )
+    }
+
     pendingConfirm?.let { action ->
         AdminConfirmActionDialog(
             action = action,
@@ -2282,7 +2471,7 @@ private fun CourseEditorBottomSheet(
     isUploading: Boolean,
     isSaving: Boolean,
     onUploadThumb: (Uri, (String) -> Unit) -> Unit,
-    onSave: (String, String, String, String, String, String, String, String, Boolean) -> Unit,
+    onSave: (String, String, String, String, String, String, String, String, Boolean, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val glass = LocalGlassColors.current
@@ -2295,6 +2484,7 @@ private fun CourseEditorBottomSheet(
     var thumbUrl by remember(existing) { mutableStateOf(existing?.thumbnailUrl.orEmpty()) }
     var desc by remember(existing) { mutableStateOf(existing?.description.orEmpty()) }
     var structureType by remember(existing) { mutableStateOf(existing?.structureType ?: "single_subject") }
+    var isFree by remember(existing) { mutableStateOf(existing?.isFree == true) }
     var createDefaultChapter by remember(existing) { mutableStateOf(true) }
 
     val thumbPicker = rememberLauncherForActivityResult(
@@ -2371,6 +2561,21 @@ private fun CourseEditorBottomSheet(
                 color = glass.textSecondary
             )
 
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Free Course", color = glass.textPrimary, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "All logged-in students can access without payment",
+                        fontSize = 11.sp,
+                        color = glass.textSecondary
+                    )
+                }
+                LiquidDropletSwitch(checked = isFree, onCheckedChange = { isFree = it })
+            }
             GlassTextField(price, { price = it }, "Price (BDT)")
             GlassTextField(instructor, { instructor = it }, "Instructor Name")
             GlassDropdownSelector(
@@ -2412,7 +2617,7 @@ private fun CourseEditorBottomSheet(
                 text = if (existing == null) "Publish Course" else "Save Changes",
                 loading = isSaving,
                 onClick = {
-                    onSave(title, subtitle, price, instructor, level, thumbUrl, desc, structureType, createDefaultChapter)
+                    onSave(title, subtitle, price, instructor, level, thumbUrl, desc, structureType, isFree, createDefaultChapter)
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2499,6 +2704,7 @@ fun AdminCourseCurriculumScreen(
     var editingLesson by remember { mutableStateOf<LessonDto?>(null) }
     var lectureTitleInput by remember { mutableStateOf("") }
     var lectureYoutubeInput by remember { mutableStateOf("") }
+    var lectureDescInput by remember { mutableStateOf("") }
     var lecturePreviewToggle by remember { mutableStateOf(false) }
     var lectureSlideMode by remember { mutableStateOf("none") } // none, drive, pdf
     var lectureSlideUrlInput by remember { mutableStateOf("") }
@@ -2641,6 +2847,7 @@ fun AdminCourseCurriculumScreen(
                                 editingLesson = null
                                 lectureTitleInput = ""
                                 lectureYoutubeInput = ""
+                                lectureDescInput = ""
                                 lecturePreviewToggle = false
                                 lectureSlideMode = "none"
                                 lectureSlideUrlInput = ""
@@ -2748,6 +2955,7 @@ fun AdminCourseCurriculumScreen(
                                         editingLesson = lesson
                                         lectureTitleInput = lesson.title
                                         lectureYoutubeInput = lesson.youtubeUrl.orEmpty()
+                                        lectureDescInput = lesson.description.orEmpty()
                                         lecturePreviewToggle = lesson.isPreview
                                         lectureSlideUrlInput = lesson.slideUrl.orEmpty()
                                         lectureSlideTitleInput = lesson.slideTitle.orEmpty()
@@ -3193,6 +3401,13 @@ fun AdminCourseCurriculumScreen(
                     label = "YouTube Video URL",
                     placeholder = "https://youtu.be/..."
                 )
+                GlassTextField(
+                    value = lectureDescInput,
+                    onValueChange = { lectureDescInput = it },
+                    label = "Lecture Description & Links (Optional)",
+                    placeholder = "Notes or https:// links (auto-clickable for students)",
+                    singleLine = false
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -3299,6 +3514,7 @@ fun AdminCourseCurriculumScreen(
                                     title = lectureTitleInput,
                                     youtubeUrl = lectureYoutubeInput,
                                     isPreview = lecturePreviewToggle,
+                                    description = lectureDescInput,
                                     slideUrl = resolvedDriveUrl,
                                     slideTitle = resolvedSlideTitle,
                                     slidePdfUri = resolvedPdfUri,
@@ -3309,6 +3525,7 @@ fun AdminCourseCurriculumScreen(
                                     lectureSheetModule = null
                                     lectureTitleInput = ""
                                     lectureYoutubeInput = ""
+                                    lectureDescInput = ""
                                     lectureSlideUrlInput = ""
                                     lectureSlideTitleInput = ""
                                     lectureSlidePdfUri = null
@@ -3321,6 +3538,7 @@ fun AdminCourseCurriculumScreen(
                                     title = lectureTitleInput,
                                     youtubeUrl = lectureYoutubeInput,
                                     isPreview = lecturePreviewToggle,
+                                    description = lectureDescInput,
                                     slideUrl = resolvedDriveUrl,
                                     slideTitle = resolvedSlideTitle,
                                     existingDocumentId = resolvedExistingDocId,
@@ -3350,6 +3568,7 @@ fun AdminCourseCurriculumScreen(
                                     title = lectureTitleInput,
                                     youtubeUrl = lectureYoutubeInput,
                                     isPreview = lecturePreviewToggle,
+                                    description = lectureDescInput,
                                     slideUrl = resolvedDriveUrl,
                                     slideTitle = resolvedSlideTitle,
                                     slidePdfUri = resolvedPdfUri,
@@ -3359,6 +3578,7 @@ fun AdminCourseCurriculumScreen(
                                 ) {
                                     lectureTitleInput = ""
                                     lectureYoutubeInput = ""
+                                    lectureDescInput = ""
                                     lecturePreviewToggle = false
                                     lectureSlideUrlInput = ""
                                     lectureSlideTitleInput = ""
@@ -3451,7 +3671,7 @@ fun AdminCourseCurriculumScreen(
             isUploading = state.isUploading,
             isSaving = state.isSaving,
             onUploadThumb = { uri, onReady -> viewModel.uploadThumbnail(uri, onReady) },
-            onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, structureType, _ ->
+            onSave = { title, subtitle, price, instructor, level, thumbUrl, desc, structureType, isFree, _ ->
                 viewModel.saveCourse(
                     courseId = course.id,
                     title = title,
@@ -3462,6 +3682,8 @@ fun AdminCourseCurriculumScreen(
                     thumbnailUrl = thumbUrl,
                     description = desc,
                     structureType = structureType,
+                    isFree = isFree,
+                    publicationStatus = course.publicationStatus,
                     createDefaultChapter = false
                 ) {
                     showEditCourseSheet = false

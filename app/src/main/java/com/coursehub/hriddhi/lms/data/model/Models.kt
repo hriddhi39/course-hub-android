@@ -65,6 +65,7 @@ data class CourseDto(
     @SerialName("publication_status") val publicationStatus: String = "published",
     @SerialName("enrollment_available") val enrollmentAvailable: Boolean = true,
     @SerialName("is_featured") val isFeatured: Boolean = false,
+    @SerialName("is_free") val isFree: Boolean = false,
     @SerialName("structure_type") val structureType: String = "single_subject",
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = ""
@@ -387,6 +388,7 @@ data class AdminAnnouncementRequest(
     val instructor_name: String? = null,
     val level: String? = null,
     val publication_status: String? = null,
+    val is_free: Boolean? = null,
     val course_id: String? = null,
     val module_id: String? = null,
     val lesson_id: String? = null,
@@ -398,6 +400,13 @@ data class AdminAnnouncementRequest(
     val is_published: Boolean? = null
 )
 @Serializable data class DeleteDocumentRequest(val id: String)
+@Serializable data class UpdateDocumentRequest(
+    val id: String,
+    val title: String,
+    val category: String,
+    val courseId: String,
+    val allowDownload: Boolean
+)
 
 @Serializable
 data class CachedSessionEnvelope(

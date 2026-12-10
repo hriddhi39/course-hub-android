@@ -233,7 +233,9 @@ class AdminRepository @Inject constructor(
         instructorName: String,
         level: String,
         thumbnailUrl: String? = null,
-        structureType: String = "single_subject"
+        structureType: String = "single_subject",
+        isFree: Boolean = false,
+        publicationStatus: String = "published"
     ): Result<String?> = runCatching {
         val cleanTitle = title.trim()
         val cleanSubtitle = subtitle.trim().ifBlank { null }
@@ -241,6 +243,7 @@ class AdminRepository @Inject constructor(
         val cleanThumb = thumbnailUrl?.trim()?.ifBlank { null }
         val cleanInstructor = instructorName.trim().ifBlank { "Course Hub Faculty" }
         val resolvedType = if (structureType == "multi_subject") "multi_subject" else "single_subject"
+        val resolvedStatus = if (publicationStatus == "draft" || publicationStatus == "archived") publicationStatus else "published"
 
         // Direct Supabase PostgREST write first (~150ms vs 3-5s Vercel cold start)
         val directResult = runCatching {
@@ -253,8 +256,9 @@ class AdminRepository @Inject constructor(
                     set("price", price)
                     set("instructor_name", cleanInstructor)
                     set("level", level)
-                    set("publication_status", "published")
+                    set("publication_status", resolvedStatus)
                     set("structure_type", resolvedType)
+                    set("is_free", isFree)
                 }) {
                     select()
                     filter { eq("id", id) }
@@ -277,8 +281,9 @@ class AdminRepository @Inject constructor(
                         put("price", price)
                         put("instructor_name", cleanInstructor)
                         put("level", level)
-                        put("publication_status", "published")
+                        put("publication_status", resolvedStatus)
                         put("structure_type", resolvedType)
+                        put("is_free", isFree)
                     }
                 ) {
                     select()
@@ -304,7 +309,8 @@ class AdminRepository @Inject constructor(
                 price = price,
                 instructor_name = cleanInstructor,
                 level = level,
-                publication_status = "published"
+                publication_status = resolvedStatus,
+                is_free = isFree
             )
         )
         runCatching {
@@ -425,12 +431,14 @@ class AdminRepository @Inject constructor(
         youtubeUrl: String,
         isPreview: Boolean,
         sortOrder: Int = 0,
+        description: String? = null,
         slideUrl: String? = null,
         slideTitle: String? = null,
         documentId: String? = null
     ): Result<Unit> = runCatching {
         val cleanUrl = youtubeUrl.trim()
         val ytId = YouTubeUtils.extractVideoId(cleanUrl)
+        val cleanDesc = description?.trim()?.ifBlank { null }
         val cleanSlideUrl = slideUrl?.trim()?.ifBlank { null }
         val cleanSlideTitle = slideTitle?.trim()?.ifBlank { null }
         val cleanDocId = documentId?.trim()?.ifBlank { null }
@@ -441,6 +449,7 @@ class AdminRepository @Inject constructor(
                     put("course_id", courseId)
                     put("module_id", moduleId)
                     put("title", title.trim())
+                    if (cleanDesc != null) put("description", cleanDesc)
                     if (cleanUrl.isNotBlank()) put("youtube_url", cleanUrl)
                     if (ytId != null) put("youtube_video_id", ytId)
                     if (cleanSlideUrl != null) put("slide_url", cleanSlideUrl)
@@ -459,6 +468,7 @@ class AdminRepository @Inject constructor(
                     course_id = courseId,
                     module_id = moduleId,
                     title = title.trim(),
+                    description = cleanDesc,
                     youtube_url = cleanUrl,
                     sort_order = sortOrder,
                     is_preview = isPreview,
@@ -495,14 +505,17 @@ class AdminRepository @Inject constructor(
         title: String,
         youtubeUrl: String,
         isPreview: Boolean,
+        description: String? = null,
         slideUrl: String? = null,
         slideTitle: String? = null,
         documentId: String? = null
     ): Result<Unit> = runCatching {
         val cleanUrl = youtubeUrl.trim()
         val ytId = YouTubeUtils.extractVideoId(cleanUrl)
+        val cleanDesc = description?.trim()?.ifBlank { null }
         supabase.postgrest["lessons"].update({
             set("title", title.trim())
+            set("description", cleanDesc)
             set("youtube_url", cleanUrl.ifBlank { null })
             set("youtube_video_id", ytId)
             set("is_preview", isPreview)
@@ -594,6 +607,53 @@ class AdminRepository @Inject constructor(
                 is_locked = locked
             )
         )
+        Unit
+    }
+
+    suspend fun toggleCourseFree(courseId: String, isFree: Boolean): Result<Unit> = runCatching {
+        val directOk = runCatching {
+            val updated = supabase.postgrest["courses"].update({
+                set("is_free", isFree)
+            }) {
+                select()
+                filter { eq("id", courseId) }
+            }.decodeList<CourseDto>()
+            updated.isNotEmpty()
+        }.getOrDefault(false)
+        if (!directOk) {
+            api.performCourseAction(
+                AdminCourseActionRequest(
+                    entity = "toggle_course_free",
+                    course_id = courseId,
+                    id = courseId,
+                    is_free = isFree
+                )
+            )
+        }
+        Unit
+    }
+
+    suspend fun toggleCourseVisibility(courseId: String, publicationStatus: String): Result<Unit> = runCatching {
+        val safeStatus = if (publicationStatus == "draft") "draft" else "published"
+        val directOk = runCatching {
+            val updated = supabase.postgrest["courses"].update({
+                set("publication_status", safeStatus)
+            }) {
+                select()
+                filter { eq("id", courseId) }
+            }.decodeList<CourseDto>()
+            updated.isNotEmpty()
+        }.getOrDefault(false)
+        if (!directOk) {
+            api.performCourseAction(
+                AdminCourseActionRequest(
+                    entity = "toggle_course_visibility",
+                    course_id = courseId,
+                    id = courseId,
+                    publication_status = safeStatus
+                )
+            )
+        }
         Unit
     }
 
@@ -746,6 +806,41 @@ class AdminRepository @Inject constructor(
             }
             Unit
         }
+    }
+
+    suspend fun updateDocument(
+        docId: String,
+        title: String,
+        category: String,
+        courseId: String,
+        allowDownload: Boolean
+    ): Result<Unit> = runCatching {
+        val cleanTitle = title.trim()
+        val cleanCategory = category.trim().ifBlank { "Lecture Notes" }
+        val directOk = runCatching {
+            val updated = supabase.postgrest["documents"].update({
+                set("title", cleanTitle)
+                set("category", cleanCategory)
+                set("course_id", courseId)
+                set("allow_download", allowDownload)
+            }) {
+                select()
+                filter { eq("id", docId) }
+            }.decodeList<DocumentDto>()
+            updated.isNotEmpty()
+        }.getOrDefault(false)
+        if (!directOk) {
+            api.updateAdminDocument(
+                UpdateDocumentRequest(
+                    id = docId,
+                    title = cleanTitle,
+                    category = cleanCategory,
+                    courseId = courseId,
+                    allowDownload = allowDownload
+                )
+            )
+        }
+        Unit
     }
 
     suspend fun deleteDocument(docId: String): Result<Unit> = runCatching {

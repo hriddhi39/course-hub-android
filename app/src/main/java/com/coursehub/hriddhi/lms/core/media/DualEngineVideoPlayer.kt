@@ -55,6 +55,7 @@ import androidx.media3.ui.PlayerView
 import com.coursehub.hriddhi.lms.core.config.AppConfig
 import com.coursehub.hriddhi.lms.core.designsystem.CourseHubPalette
 import com.coursehub.hriddhi.lms.core.designsystem.GlassBadge
+import com.coursehub.hriddhi.lms.core.designsystem.LocalGlassColors
 import com.coursehub.hriddhi.lms.core.security.DynamicWatermarkOverlay
 import com.coursehub.hriddhi.lms.core.security.findActivity
 import kotlinx.coroutines.delay
@@ -136,11 +137,25 @@ fun CourseVideoPlayer(
     }
 }
 
+private fun formatYouTubeQualityLabel(code: String): String = when (code.lowercase()) {
+    "highres" -> "4K"
+    "hd2160" -> "2160p"
+    "hd1440" -> "1440p"
+    "hd1080" -> "1080p"
+    "hd720" -> "720p"
+    "large" -> "480p"
+    "medium" -> "360p"
+    "small" -> "240p"
+    "tiny" -> "144p"
+    else -> ""
+}
+
 private class YouTubeBridge(
     private val mainHandler: Handler,
     private val onReadyCb: () -> Unit,
     private val onStateCb: (Int) -> Unit,
     private val onTimeCb: (Float, Float) -> Unit,
+    private val onQualityCb: (String) -> Unit,
     private val onErrorCb: (Int) -> Unit
 ) {
     @JavascriptInterface
@@ -156,6 +171,11 @@ private class YouTubeBridge(
     @JavascriptInterface
     fun onTimeUpdate(current: Float, duration: Float) {
         mainHandler.post { onTimeCb(current, duration) }
+    }
+
+    @JavascriptInterface
+    fun onQualityChange(quality: String) {
+        mainHandler.post { onQualityCb(quality) }
     }
 
     @JavascriptInterface
@@ -181,10 +201,53 @@ private fun buildYouTubeEmbedHtml(videoId: String, startSeconds: Int, origin: St
 <script>
   var player = null;
   var pollId = null;
+  var captionsEnabled = false;
   var tag = document.createElement('script');
   tag.src = 'https://www.youtube.com/iframe_api';
   var firstScriptTag = document.getElementsByTagName('script')[0];
   firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+  function applyCaptions(enabled) {
+    if (!player) return;
+    try {
+      if (!enabled) {
+        if (player.setOption) {
+          player.setOption('captions', 'track', {});
+          player.setOption('cc', 'track', {});
+        }
+        if (player.unloadModule) {
+          player.unloadModule('captions');
+          player.unloadModule('cc');
+        }
+      } else {
+        if (player.loadModule) {
+          player.loadModule('captions');
+          player.loadModule('cc');
+        }
+        var pickTrack = function() {
+          try {
+            var list = player.getOption ? player.getOption('captions', 'tracklist') : null;
+            if (list && list.length > 0 && player.setOption) {
+              player.setOption('captions', 'track', list[0]);
+            } else if (player.setOption) {
+              player.setOption('captions', 'reload', true);
+            }
+          } catch (err) {}
+        };
+        pickTrack();
+        setTimeout(pickTrack, 350);
+      }
+    } catch (err) {}
+  }
+
+  function emitQuality() {
+    try {
+      if (player && typeof player.getPlaybackQuality === 'function' && window.AndroidYT) {
+        var q = player.getPlaybackQuality();
+        if (q) AndroidYT.onQualityChange(String(q));
+      }
+    } catch (err) {}
+  }
 
   function onYouTubeIframeAPIReady() {
     player = new YT.Player('player', {
@@ -199,6 +262,7 @@ private fun buildYouTubeEmbedHtml(videoId: String, startSeconds: Int, origin: St
         playsinline: 1,
         fs: 0,
         iv_load_policy: 3,
+        cc_load_policy: 0,
         disablekb: 1,
         start: $startSeconds,
         origin: '$safeOrigin'
@@ -206,6 +270,8 @@ private fun buildYouTubeEmbedHtml(videoId: String, startSeconds: Int, origin: St
       events: {
         onReady: function(e) {
           if (window.AndroidYT) AndroidYT.onReady();
+          applyCaptions(captionsEnabled);
+          emitQuality();
           try { e.target.playVideo(); } catch (err) {}
           if (pollId) clearInterval(pollId);
           pollId = setInterval(function() {
@@ -216,8 +282,16 @@ private fun buildYouTubeEmbedHtml(videoId: String, startSeconds: Int, origin: St
             }
           }, 500);
         },
+        onPlaybackQualityChange: function(e) {
+          if (e && e.data && window.AndroidYT) AndroidYT.onQualityChange(String(e.data));
+        },
         onStateChange: function(e) {
           if (window.AndroidYT) AndroidYT.onStateChange(e.data);
+          if (e.data === 1) {
+            emitQuality();
+            applyCaptions(captionsEnabled);
+            setTimeout(function() { applyCaptions(captionsEnabled); emitQuality(); }, 600);
+          }
         },
         onError: function(e) {
           if (window.AndroidYT) AndroidYT.onError(e.data);
@@ -230,6 +304,10 @@ private fun buildYouTubeEmbedHtml(videoId: String, startSeconds: Int, origin: St
   window.ytPause = function() { if (player && player.pauseVideo) player.pauseVideo(); };
   window.ytSeek = function(sec) { if (player && player.seekTo) player.seekTo(sec, true); };
   window.ytRate = function(rate) { if (player && player.setPlaybackRate) player.setPlaybackRate(rate); };
+  window.ytSetCaptions = function(enabled) {
+    captionsEnabled = !!enabled;
+    applyCaptions(captionsEnabled);
+  };
 </script>
 </body>
 </html>
@@ -249,7 +327,7 @@ private fun buildDirectIframeFallbackHtml(videoId: String, startSeconds: Int): S
 </head>
 <body>
 <iframe
-  src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&start=$startSeconds"
+  src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&cc_load_policy=0&start=$startSeconds"
   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
   referrerpolicy="strict-origin-when-cross-origin"
   allowfullscreen>
@@ -282,6 +360,7 @@ private fun YouTubeWebViewGlassPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val glass = LocalGlassColors.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var retryCounter by remember(videoId) { mutableIntStateOf(0) }
     var useDirectFallback by remember(videoId) { mutableStateOf(false) }
@@ -302,6 +381,8 @@ private fun YouTubeWebViewGlassPlayer(
     }
     var lastReportedSec by remember(videoId) { mutableIntStateOf(startPositionSeconds) }
     var speedIndex by remember(videoId) { mutableIntStateOf(2) }
+    var subtitlesEnabled by remember(videoId) { mutableStateOf(false) }
+    var activeQuality by remember(videoId) { mutableStateOf("default") }
 
     val speeds = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
 
@@ -503,6 +584,9 @@ private fun YouTubeWebViewGlassPlayer(
                                             onPositionChanged(secInt)
                                         }
                                     },
+                                    onQualityCb = { q ->
+                                        if (q.isNotBlank()) activeQuality = q
+                                    },
                                     onErrorCb = { code ->
                                         isBuffering = false
                                         if (code == 101 || code == 150) {
@@ -619,8 +703,18 @@ private fun YouTubeWebViewGlassPlayer(
                     modifier = Modifier.align(Alignment.TopEnd)
                 ) {
                     GlassBadge(
+                        text = if (subtitlesEnabled) "CC ON" else "CC OFF",
+                        color = if (subtitlesEnabled) glass.accentPrimary else Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.clickable {
+                            val next = !subtitlesEnabled
+                            subtitlesEnabled = next
+                            webViewHolder[0]?.evaluateJavascript("window.ytSetCaptions($next);", null)
+                        }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    GlassBadge(
                         text = "${speeds[speedIndex]}x",
-                        color = CourseHubPalette.AuroraLime,
+                        color = glass.accentSecondary,
                         modifier = Modifier.clickable {
                             speedIndex = (speedIndex + 1) % speeds.size
                             webViewHolder[0]?.evaluateJavascript("window.ytRate(${speeds[speedIndex]});", null)
@@ -714,7 +808,7 @@ private fun YouTubeWebViewGlassPlayer(
                         valueRange = 0f..safeMax,
                         colors = SliderDefaults.colors(
                             thumbColor = Color.White,
-                            activeTrackColor = CourseHubPalette.AuroraAqua,
+                            activeTrackColor = glass.accentPrimary,
                             inactiveTrackColor = Color.White.copy(alpha = 0.28f)
                         ),
                         modifier = Modifier.height(26.dp)
@@ -730,9 +824,10 @@ private fun YouTubeWebViewGlassPlayer(
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium
                         )
+                        val qualityLabel = formatYouTubeQualityLabel(activeQuality)
                         Text(
-                            text = "Protected Stream",
-                            color = CourseHubPalette.AuroraAqua,
+                            text = if (qualityLabel.isNotBlank()) "Auto • $qualityLabel" else "Auto",
+                            color = glass.accentPrimary,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -760,6 +855,7 @@ private fun Media3DirectPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val glass = LocalGlassColors.current
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var streamError by remember(streamUrl) { mutableStateOf<String?>(null) }
 
@@ -856,7 +952,7 @@ private fun Media3DirectPlayer(
                 }
                 GlassBadge(
                     text = "Media3 • ${playbackSpeed}x",
-                color = CourseHubPalette.AuroraAqua,
+                color = glass.accentPrimary,
                 modifier = Modifier.clickable {
                     playbackSpeed = when (playbackSpeed) {
                         1f -> 1.25f

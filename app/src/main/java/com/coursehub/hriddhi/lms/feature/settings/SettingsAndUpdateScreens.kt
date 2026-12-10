@@ -286,11 +286,50 @@ fun SettingsScreen(
                                         } else Modifier
                                     )
                             ) {
+                                val swatchColors = when (styleOption) {
+                                    GlassUiStyle.EMERALD_AURORA -> listOf(
+                                        CourseHubPalette.EmeraldTopLeft,
+                                        CourseHubPalette.EmeraldDeepBase,
+                                        CourseHubPalette.EmeraldChampagne
+                                    )
+                                    GlassUiStyle.DARK_LIQUID_FLUID -> listOf(
+                                        CourseHubPalette.FluidBackdropTop,
+                                        CourseHubPalette.FluidBaseDark,
+                                        CourseHubPalette.FluidSunsetAccent
+                                    )
+                                    GlassUiStyle.WATER_RIPPLE -> listOf(
+                                        CourseHubPalette.WaterCyan,
+                                        CourseHubPalette.DeepWater950,
+                                        CourseHubPalette.WaterViolet
+                                    )
+                                    GlassUiStyle.OBSIDIAN_LIQUID_CLEAR -> listOf(
+                                        CourseHubPalette.LiquidSilver,
+                                        CourseHubPalette.Graphite950,
+                                        CourseHubPalette.LiquidCyan
+                                    )
+                                    GlassUiStyle.CLASSIC -> listOf(
+                                        CourseHubPalette.AuroraAqua,
+                                        CourseHubPalette.Obsidian950,
+                                        CourseHubPalette.AuroraViolet
+                                    )
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Brush.linearGradient(swatchColors))
+                                            .border(
+                                                1.dp,
+                                                swatchColors.last().copy(alpha = 0.70f),
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                    )
+                                    Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = styleOption.label,
@@ -330,24 +369,26 @@ fun SettingsScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(4.dp))
-                    Text("Liquid Glass Accent Tint", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(GlassAccentTint.entries) { tintOption ->
-                            val isSelected = prefs.accentTint.equals(tintOption.wire, ignoreCase = true)
-                            val badgeColor = when (tintOption) {
-                                GlassAccentTint.AURORA_AQUA -> CourseHubPalette.AuroraAqua
-                                GlassAccentTint.ROYAL_VIOLET -> CourseHubPalette.AuroraViolet
-                                GlassAccentTint.EMERALD_MINT -> CourseHubPalette.AuroraMint
-                            }
-                            GlassBadge(
-                                text = if (isSelected) "✓ ${tintOption.label}" else tintOption.label,
-                                color = if (isSelected) badgeColor else glass.textSecondary,
-                                modifier = Modifier.clickable {
-                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                    viewModel.setAccentTint(tintOption.wire)
+                    if (GlassUiStyle.fromWire(prefs.uiStyle) != GlassUiStyle.EMERALD_AURORA) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Liquid Glass Accent Tint", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(GlassAccentTint.entries) { tintOption ->
+                                val isSelected = prefs.accentTint.equals(tintOption.wire, ignoreCase = true)
+                                val badgeColor = when (tintOption) {
+                                    GlassAccentTint.AURORA_AQUA -> CourseHubPalette.AuroraAqua
+                                    GlassAccentTint.ROYAL_VIOLET -> CourseHubPalette.AuroraViolet
+                                    GlassAccentTint.EMERALD_MINT -> CourseHubPalette.AuroraMint
                                 }
-                            )
+                                GlassBadge(
+                                    text = if (isSelected) "✓ ${tintOption.label}" else tintOption.label,
+                                    color = if (isSelected) badgeColor else glass.textSecondary,
+                                    modifier = Modifier.clickable {
+                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setAccentTint(tintOption.wire)
+                                    }
+                                )
+                            }
                         }
                     }
 

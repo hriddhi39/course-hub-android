@@ -70,6 +70,27 @@ object CourseHubPalette {
     val FluidWarmWhite = Color(0xFFF6F4F2)
     val FluidWarmMuted = Color(0xFFD0CAC5)
 
+    // THEME 01 — Emerald Aurora Glass (Exact Pixel-Sampled Palette from Reference Image 01)
+    val EmeraldDeepBase = Color(0xFF0C1819)
+    val EmeraldTopLeft = Color(0xFF0A3534)
+    val EmeraldMidTeal = Color(0xFF1E4141)
+    val EmeraldForestBottom = Color(0xFF233632)
+    val EmeraldChampagneGlow = Color(0xFF735B3C)
+    val EmeraldAmberBronze = Color(0xFF523F28)
+    val EmeraldBronzeBottom = Color(0xFF52422D)
+    val EmeraldCardTopLeft = Color(0xFF273331)
+    val EmeraldCardCenter = Color(0xFF151E20)
+    val EmeraldCardBottomRight = Color(0xFF3E362B)
+    val EmeraldSubCardGreen = Color(0xFF162423)
+    val EmeraldSubCardBronze = Color(0xFF292924)
+    val EmeraldMint = Color(0xFF56C87D)
+    val EmeraldCyanRing = Color(0xFF84ECCC)
+    val EmeraldChampagne = Color(0xFFFFC886)
+    val EmeraldGoldBorder = Color(0xFFFFB26B)
+    val EmeraldActiveGold = Color(0xFFEAAE6F)
+    val EmeraldSoftWhite = Color(0xFFEEF3F0)
+    val EmeraldSilverGrey = Color(0xFF9EB0AE)
+
     val LightBase = Color(0xFFEAF1FC)
     val LightTextPrimary = Color(0xFF0B1120)
     val LightTextSecondary = Color(0xFF475569)
@@ -170,6 +191,26 @@ private val ObsidianLiquidClearGlassColors = GlassColors(
     accentSecondary = CourseHubPalette.LiquidSilver
 )
 
+private val EmeraldAuroraGlassColors = GlassColors(
+    isDark = true,
+    baseBg = CourseHubPalette.EmeraldDeepBase,
+    cardGradientStart = Color(0xC2273331),
+    cardGradientMid = Color(0xC4151E20),
+    cardGradientEnd = Color(0xCC3E362B),
+    topGloss = Color(0x2EFFC886),
+    elevatedSurface = Color(0xCC162423),
+    glassBorder = Color(0x52FFB26B),
+    specularHighlight = Color(0x70FFC886),
+    textPrimary = CourseHubPalette.EmeraldSoftWhite,
+    textSecondary = CourseHubPalette.EmeraldSilverGrey,
+    aura1 = CourseHubPalette.EmeraldTopLeft.copy(alpha = 0.85f),
+    aura2 = CourseHubPalette.EmeraldMidTeal.copy(alpha = 0.72f),
+    aura3 = CourseHubPalette.EmeraldChampagneGlow.copy(alpha = 0.72f),
+    aura4 = CourseHubPalette.EmeraldAmberBronze.copy(alpha = 0.68f),
+    accentPrimary = CourseHubPalette.EmeraldMint,
+    accentSecondary = CourseHubPalette.EmeraldChampagne
+)
+
 private val DarkLiquidFluidGlassColors = GlassColors(
     isDark = true,
     baseBg = CourseHubPalette.FluidBaseDark,
@@ -262,6 +303,22 @@ private val ObsidianClearColorScheme = darkColorScheme(
     onSurfaceVariant = Color(0xFF9AA4B2),
     error = CourseHubPalette.AuroraCoral,
     onError = Color.White
+)
+
+private val EmeraldAuroraColorScheme = darkColorScheme(
+    primary = CourseHubPalette.EmeraldMint,
+    onPrimary = CourseHubPalette.EmeraldDeepBase,
+    secondary = CourseHubPalette.EmeraldChampagne,
+    onSecondary = CourseHubPalette.EmeraldDeepBase,
+    tertiary = CourseHubPalette.EmeraldCyanRing,
+    background = CourseHubPalette.EmeraldDeepBase,
+    onBackground = CourseHubPalette.EmeraldSoftWhite,
+    surface = CourseHubPalette.EmeraldCardCenter,
+    onSurface = CourseHubPalette.EmeraldSoftWhite,
+    surfaceVariant = CourseHubPalette.EmeraldSubCardGreen,
+    onSurfaceVariant = CourseHubPalette.EmeraldSilverGrey,
+    error = Color(0xFFE07A82),
+    onError = Color(0xFF1A0B0D)
 )
 
 private val DarkLiquidFluidColorScheme = darkColorScheme(
@@ -372,6 +429,10 @@ private fun applyAccentTint(
     tint: GlassAccentTint,
     style: GlassUiStyle
 ): GlassColors {
+    // Keep Emerald Aurora Glass 100% faithful to Reference Image 01 (zero purple/blue injection)
+    if (style == GlassUiStyle.EMERALD_AURORA) {
+        return base
+    }
     if (style == GlassUiStyle.DARK_LIQUID_FLUID) {
         return when (tint) {
             GlassAccentTint.AURORA_AQUA -> base
@@ -476,6 +537,7 @@ fun CourseHubTheme(
     val waterEngine = remember(qualityManager) { WaterRippleEngine(qualityManager) }
 
     val basePalette = when (resolvedStyle) {
+        GlassUiStyle.EMERALD_AURORA -> EmeraldAuroraGlassColors
         GlassUiStyle.DARK_LIQUID_FLUID -> DarkLiquidFluidGlassColors
         GlassUiStyle.OBSIDIAN_LIQUID_CLEAR -> ObsidianLiquidClearGlassColors
         GlassUiStyle.WATER_RIPPLE -> WaterRippleDarkGlassColors
@@ -521,6 +583,8 @@ fun CourseHubTheme(
     )
 
     val dynamicColorScheme = when {
+        resolvedStyle == GlassUiStyle.EMERALD_AURORA ->
+            EmeraldAuroraColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         resolvedStyle == GlassUiStyle.DARK_LIQUID_FLUID ->
             DarkLiquidFluidColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         resolvedStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR ->
