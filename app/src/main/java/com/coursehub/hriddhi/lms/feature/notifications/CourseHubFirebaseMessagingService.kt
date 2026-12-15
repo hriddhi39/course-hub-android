@@ -178,5 +178,36 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
                 notification
             )
         }
+
+        /**
+         * Immediately clears status-bar push notifications belonging to a conversation
+         * once the user opens or views that chat thread.
+         */
+        fun clearConversationNotifications(context: Context, conversationId: String?) {
+            runCatching {
+                val nmCompat = NotificationManagerCompat.from(context)
+                if (!conversationId.isNullOrBlank()) {
+                    nmCompat.cancel(conversationId, conversationId.hashCode())
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.activeNotifications?.forEach { sbn ->
+                        val matchesConv = !conversationId.isNullOrBlank() && sbn.tag == conversationId
+                        val isMsgChannel = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            sbn.notification?.channelId == CHANNEL_ADMIN_MESSAGES &&
+                            conversationId.isNullOrBlank()
+                        if (matchesConv || isMsgChannel) {
+                            nm.cancel(sbn.tag, sbn.id)
+                        }
+                    }
+                }
+            }
+        }
+
+        fun clearAllNotifications(context: Context) {
+            runCatching {
+                NotificationManagerCompat.from(context).cancelAll()
+            }
+        }
     }
 }

@@ -22,9 +22,10 @@ import javax.inject.Singleton
         CachedNotificationEntity::class,
         CachedAnnouncementEntity::class,
         PendingActionEntity::class,
-        ChatDraftEntity::class
+        ChatDraftEntity::class,
+        CachedDailyStudyLogEntity::class
     ],
-    version = 4,
+    version = 6,
     exportSchema = false
 )
 abstract class CourseHubDatabase : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class CourseHubDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun notificationDao(): NotificationDao
     abstract fun pendingActionDao(): PendingActionDao
+    abstract fun dailyStudyLogDao(): DailyStudyLogDao
 }
 
 @Module
@@ -54,4 +56,5 @@ object DatabaseModule {
     @Provides fun provideChatDao(db: CourseHubDatabase): ChatDao = db.chatDao()
     @Provides fun provideNotificationDao(db: CourseHubDatabase): NotificationDao = db.notificationDao()
     @Provides fun providePendingActionDao(db: CourseHubDatabase): PendingActionDao = db.pendingActionDao()
+    @Provides fun provideDailyStudyLogDao(db: CourseHubDatabase): DailyStudyLogDao = db.dailyStudyLogDao()
 }

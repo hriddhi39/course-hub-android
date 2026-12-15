@@ -29,6 +29,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import retrofit2.HttpException
+import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -41,6 +42,8 @@ class AuthRepository @Inject constructor(
     private val preferences: UserPreferences,
     private val secureStorage: SecureStorage,
     private val studentRepository: StudentRepository,
+    private val chatRepository: ChatRepository,
+    private val presenceRepository: PresenceRepository,
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -278,6 +281,7 @@ class AuthRepository @Inject constructor(
             ?: error("Account profile could not be loaded.")
 
         claimSingleDeviceSession(uid, initialState)
+        recordVerifiedLoginTimestamp(uid, initialState.profile.email.ifBlank { email.trim().lowercase() })
         val syncedState = runCatching { refreshSessionProfile(uid, enforceSingleDevice = false) }.getOrNull()
             ?: initialState
 
@@ -288,9 +292,43 @@ class AuthRepository @Inject constructor(
         throw IllegalStateException(e.toReadableApiMessage("Sign in failed. Please check your credentials."), e)
     }
 
+    suspend fun isRegistrationEnabled(): Boolean = runCatching {
+        supabase.postgrest["platform_settings"]
+            .select { filter { eq("id", 1) } }
+            .decodeSingleOrNull<PlatformSettingsDto>()
+            ?.registrationEnabled ?: true
+    }.getOrDefault(true)
+
+    private suspend fun recordVerifiedLoginTimestamp(userId: String, email: String) {
+        val nowIso = Instant.now().toString()
+        val apiOk = runCatching {
+            api.recordLoginEvent(
+                LoginEventRequest(
+                    email = email.trim().lowercase(),
+                    status = "success",
+                    platform = "android",
+                    deviceLabel = currentDeviceLabel()
+                )
+            )
+        }.isSuccess
+        if (!apiOk) {
+            runCatching {
+                supabase.postgrest["profiles"].update({
+                    set("last_login_at", nowIso)
+                }) {
+                    filter { eq("id", userId) }
+                }
+            }
+        }
+        runCatching { presenceRepository.recordVerifiedLogin(userId) }
+    }
+
     suspend fun signUp(fullName: String, email: String, password: String): Result<UserSessionState?> = runCatching {
         require(AppConfig.isSupabaseConfigured) {
             "Supabase URL and Anon Key are not configured."
+        }
+        require(isRegistrationEnabled()) {
+            "New student registration is currently closed by the administrator."
         }
         clearDisplacedSessionNotice()
         supabase.auth.signUpWith(Email) {
@@ -305,6 +343,7 @@ class AuthRepository @Inject constructor(
             val state = refreshSessionProfile(uid, enforceSingleDevice = false)
             if (state != null) {
                 claimSingleDeviceSession(uid, state)
+                recordVerifiedLoginTimestamp(uid, state.profile.email.ifBlank { email.trim().lowercase() })
                 syncCurrentFcmToken()
                 startRealtimeSecurityWatchers(uid)
             }
@@ -418,24 +457,31 @@ class AuthRepository @Inject constructor(
     }
 
     suspend fun signOut() {
-        signOutInternal(localOnly = true, keepDisplacedNotice = false)
+        signOutInternal(localOnly = true, keepDisplacedNotice = false, clearServerDeviceSession = true)
     }
 
-    private suspend fun signOutInternal(localOnly: Boolean, keepDisplacedNotice: Boolean) {
+    private suspend fun signOutInternal(
+        localOnly: Boolean,
+        keepDisplacedNotice: Boolean,
+        clearServerDeviceSession: Boolean = false
+    ) {
         val lastToken = preferences.state.first().lastKnownFcmToken
         if (lastToken.isNotBlank()) {
             runCatching { api.removeDeviceToken(DeviceTokenRequest(token = lastToken)) }
         }
-        // In Supabase Kotlin SDK 3.0.2, signOut() clears the active session on this client;
-        // local/session storage is explicitly cleared right after below.
+        if (clearServerDeviceSession) {
+            runCatching { api.clearDeviceSession() }
+        }
+        // In Supabase Kotlin SDK 3.0.2, clearSession() clears local tokens without revoking another device's session.
         runCatching {
-    if (localOnly) {
-        supabase.auth.clearSession()
-    } else {
-        supabase.auth.signOut()
-    }
-}
+            if (localOnly) {
+                supabase.auth.clearSession()
+            } else {
+                supabase.auth.signOut()
+            }
+        }
         studentRepository.stopRealtimeCatalogSync()
+        chatRepository.resetRealtimeSubscriptions()
         runCatching { supabase.realtime.removeAllChannels() }
         realtimeStartedForUser = null
         clearLocalDeviceSessionId()
@@ -451,6 +497,7 @@ class AuthRepository @Inject constructor(
         db.chatDao().clearMessages()
         db.notificationDao().clearNotifications()
         db.pendingActionDao().clearAll()
+        db.dailyStudyLogDao().clearLogs()
         _sessionState.value = null
     }
 
@@ -469,6 +516,12 @@ class AuthRepository @Inject constructor(
                     table = "platform_settings"
                 }
                 val notificationInserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+                    table = "notifications"
+                }
+                val notificationUpdates = channel.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
+                    table = "notifications"
+                }
+                val notificationDeletes = channel.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
                     table = "notifications"
                 }
                 val sessionRevocations = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
@@ -527,7 +580,22 @@ class AuthRepository @Inject constructor(
                         val title = rec["title"]?.toString()?.trim('"') ?: "New Update"
                         if (targetUid == userId) {
                             emitToast(title, isError = false)
+                            studentRepository.refreshNotificationsOnly(userId)
                         }
+                    }
+                }
+                launch {
+                    notificationUpdates.collect { action ->
+                        val rec = action.record
+                        val targetUid = rec["user_id"]?.toString()?.trim('"')
+                        if (targetUid == null || targetUid == userId) {
+                            studentRepository.refreshNotificationsOnly(userId)
+                        }
+                    }
+                }
+                launch {
+                    notificationDeletes.collect {
+                        studentRepository.refreshNotificationsOnly(userId)
                     }
                 }
             }

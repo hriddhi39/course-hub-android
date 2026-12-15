@@ -16,6 +16,9 @@ interface CourseHubApi {
     @DELETE("api/auth/session")
     suspend fun clearDeviceSession(): OkResponse
 
+    @POST("api/auth/login-event")
+    suspend fun recordLoginEvent(@Body body: LoginEventRequest): OkResponse
+
     @GET("api/documents/{docId}/access")
     suspend fun getDocumentSignedAccess(@Path("docId") docId: String): DocumentAccessResponse
 
@@ -79,7 +82,10 @@ interface CourseHubApi {
         @Part("courseId") courseId: RequestBody,
         @Part("title") title: RequestBody,
         @Part("category") category: RequestBody,
-        @Part("allowDownload") allowDownload: RequestBody
+        @Part("allowDownload") allowDownload: RequestBody,
+        @Part("isHidden") isHidden: RequestBody? = null,
+        @Part("accessMode") accessMode: RequestBody? = null,
+        @Part("allowedStudentIds") allowedStudentIds: RequestBody? = null
     ): OkResponse
 
     @PATCH("api/admin/documents")

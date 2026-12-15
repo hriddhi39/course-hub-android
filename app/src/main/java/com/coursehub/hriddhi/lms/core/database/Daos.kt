@@ -112,17 +112,14 @@ interface DocumentDao {
     @Query("SELECT * FROM cached_documents WHERE courseId = :courseId ORDER BY createdAt DESC")
     fun observeCourseDocuments(courseId: String): Flow<List<CachedDocumentEntity>>
 
-    @Query("SELECT * FROM cached_documents WHERE localFilePath IS NOT NULL")
-    fun observeDownloadedDocuments(): Flow<List<CachedDocumentEntity>>
-
     @Query("SELECT * FROM cached_documents WHERE id = :docId")
     suspend fun getDocument(docId: String): CachedDocumentEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDocuments(docs: List<CachedDocumentEntity>)
 
-    @Query("UPDATE cached_documents SET localFilePath = :localPath, downloadProgress = :progress WHERE id = :docId")
-    suspend fun updateDownloadStatus(docId: String, localPath: String?, progress: Int)
+    @Query("UPDATE cached_documents SET localFilePath = NULL, downloadProgress = 0")
+    suspend fun clearOfflineLocalPathsOnly()
 
     @Query("DELETE FROM cached_documents")
     suspend fun clearDocuments()
@@ -163,6 +160,12 @@ interface ChatDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertConversation(conversation: CachedConversationEntity)
+
+    @Query("UPDATE cached_conversations SET unreadByAdmin = 0 WHERE id = :conversationId")
+    suspend fun clearAdminUnreadLocal(conversationId: String)
+
+    @Query("UPDATE cached_conversations SET unreadByStudent = 0 WHERE id = :conversationId")
+    suspend fun clearStudentUnreadLocal(conversationId: String)
 
     @Query("SELECT * FROM cached_messages WHERE conversationId = :conversationId ORDER BY createdAt ASC")
     fun observeMessages(conversationId: String): Flow<List<CachedMessageEntity>>
@@ -211,6 +214,15 @@ interface NotificationDao {
 
     @Query("UPDATE cached_notifications SET isRead = 1 WHERE id = :id")
     suspend fun markReadLocal(id: String)
+
+    @Query("UPDATE cached_notifications SET isRead = 1")
+    suspend fun markAllReadLocal()
+
+    @Query("UPDATE cached_notifications SET isRead = 1 WHERE linkUrl LIKE '%' || :conversationId || '%'")
+    suspend fun markConversationNotificationsReadLocal(conversationId: String)
+
+    @Query("UPDATE cached_notifications SET isRead = 1 WHERE type IN ('student_message', 'admin_reply', 'chat_message', 'direct_message', 'message') OR linkUrl LIKE '%/chat%' OR linkUrl LIKE '%conversationId=%'")
+    suspend fun markAllChatNotificationsReadLocal()
 
     @Query("SELECT * FROM cached_announcements ORDER BY isPinned DESC, createdAt DESC")
     fun observeAnnouncements(): Flow<List<CachedAnnouncementEntity>>
@@ -270,4 +282,35 @@ interface PendingActionDao {
 
     @Query("DELETE FROM pending_actions")
     suspend fun clearAll()
+}
+
+@Dao
+interface DailyStudyLogDao {
+    @Query("SELECT * FROM cached_daily_study_logs WHERE studyDate >= :sinceDate ORDER BY studyDate ASC")
+    fun observeLogsSince(sinceDate: String): Flow<List<CachedDailyStudyLogEntity>>
+
+    @Query("SELECT * FROM cached_daily_study_logs WHERE studyDate = :studyDate")
+    suspend fun getByDate(studyDate: String): CachedDailyStudyLogEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLog(log: CachedDailyStudyLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLogs(logs: List<CachedDailyStudyLogEntity>)
+
+    @Query("DELETE FROM cached_daily_study_logs WHERE studyDate NOT IN (:activeDates)")
+    suspend fun deleteLogsNotIn(activeDates: List<String>)
+
+    @Query("DELETE FROM cached_daily_study_logs")
+    suspend fun clearLogs()
+
+    @Transaction
+    suspend fun replaceAllLogs(logs: List<CachedDailyStudyLogEntity>) {
+        if (logs.isEmpty()) {
+            clearLogs()
+        } else {
+            deleteLogsNotIn(logs.map { it.studyDate })
+            upsertLogs(logs)
+        }
+    }
 }

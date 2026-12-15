@@ -89,7 +89,7 @@ class SettingsViewModel @Inject constructor(
             documentRepository.clearAllLocalCaches()
             refreshCacheSize()
             _status.value = "Offline cache cleared."
-            authRepository.emitToast("Offline cache cleared ✓")
+            authRepository.emitToast("Preview cache cleared ✓")
         }
     }
 
@@ -303,11 +303,6 @@ fun SettingsScreen(
                                         CourseHubPalette.DeepWater950,
                                         CourseHubPalette.WaterViolet
                                     )
-                                    GlassUiStyle.OBSIDIAN_LIQUID_CLEAR -> listOf(
-                                        CourseHubPalette.LiquidSilver,
-                                        CourseHubPalette.Graphite950,
-                                        CourseHubPalette.LiquidCyan
-                                    )
                                     GlassUiStyle.CLASSIC -> listOf(
                                         CourseHubPalette.AuroraAqua,
                                         CourseHubPalette.Obsidian950,
@@ -431,7 +426,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
-                        Text("Offline Document Cache", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                        Text("Protected Preview Cache", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                         Text("Using $cacheSize in private storage", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                     }
                     TextButton(onClick = { viewModel.clearCache() }) {
@@ -449,13 +444,16 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column {
-                            Text("Application Updates", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                            Text(
-                                "Installed: v${AppConfig.versionName} (Build ${AppConfig.versionCode})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = glass.textSecondary
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CourseHubLogoMark(size = 38.dp)
+                            Column {
+                                Text("Application Updates", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                Text(
+                                    "Installed: v${AppConfig.versionName} (Build ${AppConfig.versionCode})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.textSecondary
+                                )
+                            }
                         }
                         GlassBadge("Verified APK", CourseHubPalette.AuroraLime)
                     }

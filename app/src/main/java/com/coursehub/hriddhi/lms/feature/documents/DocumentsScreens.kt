@@ -5,9 +5,17 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -16,10 +24,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -35,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 @HiltViewModel
 class DocumentsViewModel @Inject constructor(
@@ -68,7 +84,11 @@ class DocumentsViewModel @Inject constructor(
     fun refresh(showToast: Boolean = true) {
         viewModelScope.launch {
             _isRefreshing.value = true
-            val res = documentRepository.refreshDocuments()
+            val s = session.value
+            val res = documentRepository.refreshDocuments(
+                userId = s?.userId,
+                isAdminOverride = s?.isAdmin
+            )
             _isRefreshing.value = false
             if (showToast) {
                 res.onSuccess { authRepository.emitToast("Document vault refreshed ✓") }
@@ -77,12 +97,12 @@ class DocumentsViewModel @Inject constructor(
         }
     }
 
-    fun openDocument(docId: String, saveOffline: Boolean = false) {
+    fun openDocument(docId: String) {
         viewModelScope.launch {
             _isLoadingDoc.value = true
             _statusMessage.value = null
             _docxParagraphs.value = emptyList()
-            documentRepository.fetchDocumentForViewing(docId, saveOffline)
+            documentRepository.fetchDocumentForViewing(docId)
                 .onSuccess { file ->
                     _openedFile.value = file
                     if (file.extension.equals("docx", ignoreCase = true)) {
@@ -91,22 +111,6 @@ class DocumentsViewModel @Inject constructor(
                 }
                 .onFailure { _statusMessage.value = it.message ?: "Unable to open document." }
             _isLoadingDoc.value = false
-        }
-    }
-
-    fun downloadOffline(docId: String) {
-        viewModelScope.launch {
-            _statusMessage.value = "Caching for offline in-app reading..."
-            documentRepository.fetchDocumentForViewing(docId, saveForOffline = true)
-                .onSuccess { _statusMessage.value = "Saved securely inside app vault." }
-                .onFailure { _statusMessage.value = it.message ?: "Download failed." }
-        }
-    }
-
-    fun removeOffline(docId: String) {
-        viewModelScope.launch {
-            documentRepository.removeOfflineDownload(docId)
-            _statusMessage.value = "Removed offline copy."
         }
     }
 
@@ -125,6 +129,17 @@ fun DocumentsVaultScreen(
     val status by viewModel.statusMessage.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filteredDocs = remember(docs, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) docs
+        else docs.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.category.contains(q, ignoreCase = true) ||
+                it.fileType.contains(q, ignoreCase = true)
+        }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
@@ -139,7 +154,7 @@ fun DocumentsVaultScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Protected Document Vault", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
-                    Text("In-app watermarked PDF & DOCX reader", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                    Text("View-only watermarked PDF & DOCX reader", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                 }
                 AnimatedRefreshButton(
                     isRefreshing = refreshing,
@@ -148,21 +163,35 @@ fun DocumentsVaultScreen(
             }
         }
 
+        if (docs.isNotEmpty()) {
+            item {
+                GlassTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = "Search notes, slides, or chapters...",
+                    leadingIcon = Icons.Rounded.Search
+                )
+            }
+        }
+
         status?.let { msg -> item { GlassBadge(msg, CourseHubPalette.AuroraAqua) } }
 
-        if (docs.isEmpty()) {
+        if (filteredDocs.isEmpty()) {
             item {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "No documents available yet. Study materials unlock automatically when you are enrolled in a course.",
+                        if (docs.isEmpty()) {
+                            "No documents available yet. Study materials unlock automatically when granted or when you are enrolled in a course."
+                        } else {
+                            "No documents match \"$searchQuery\"."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = glass.textSecondary
                     )
                 }
             }
         } else {
-            items(docs, key = { it.id }) { doc ->
-                val isDownloaded = !doc.localFilePath.isNullOrBlank()
+            items(filteredDocs, key = { it.id }) { doc ->
                 LiquidGlassCard(onClick = { onOpenViewer(doc.id) }, modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -181,29 +210,14 @@ fun DocumentsVaultScreen(
                                     color = glass.textSecondary
                                 )
                             }
-                            if (doc.allowDownload) {
-                                IconButton(
-                                    onClick = {
-                                        if (isDownloaded) viewModel.removeOffline(doc.id)
-                                        else viewModel.downloadOffline(doc.id)
-                                    }
-                                ) {
-                                    Icon(
-                                        if (isDownloaded) Icons.Rounded.OfflinePin else Icons.Rounded.Download,
-                                        contentDescription = "Offline cache",
-                                        tint = if (isDownloaded) CourseHubPalette.AuroraLime else CourseHubPalette.AuroraAqua
-                                    )
-                                }
-                            } else {
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 GlassBadge("View Only", CourseHubPalette.AuroraAmber)
+                                if (doc.isHidden) {
+                                    GlassBadge("Hidden", CourseHubPalette.AuroraCoral)
+                                } else if (doc.accessMode.equals("selected_students", ignoreCase = true)) {
+                                    GlassBadge("Personal", CourseHubPalette.AuroraViolet)
+                                }
                             }
-                        }
-                        if (doc.downloadProgress in 1..99) {
-                            LinearProgressIndicator(
-                                progress = { doc.downloadProgress / 100f },
-                                color = CourseHubPalette.AuroraAqua,
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
-                            )
                         }
                     }
                 }
@@ -224,46 +238,141 @@ fun ProtectedDocumentViewerScreen(
     val error by viewModel.statusMessage.collectAsState()
     val session by viewModel.session.collectAsState()
 
-    // Admins can take screenshots; non-admin students have privacy protection enabled
     val glass = LocalGlassColors.current
     var pages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var totalPdfPages by remember { mutableIntStateOf(0) }
+    var zoomScale by remember(docId) { mutableFloatStateOf(1f) }
+    var panOffset by remember(docId) { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val pdfListState = rememberLazyListState()
+
+    fun clampOffset(offset: Offset, scale: Float): Offset {
+        if (scale <= 1.01f || viewportSize.width <= 0 || viewportSize.height <= 0) return Offset.Zero
+        val maxX = (viewportSize.width * (scale - 1f)) / 2f
+        val maxY = (viewportSize.height * (scale - 1f)) / 2f
+        return Offset(
+            x = offset.x.coerceIn(-maxX, maxX),
+            y = offset.y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    fun applyZoom(nextScale: Float) {
+        val clamped = nextScale.coerceIn(1f, 3.5f)
+        zoomScale = clamped
+        panOffset = clampOffset(panOffset, clamped)
+    }
 
     LaunchedEffect(docId) {
-        viewModel.openDocument(docId, saveOffline = false)
+        viewModel.openDocument(docId)
     }
 
     LaunchedEffect(file) {
         val current = file ?: return@LaunchedEffect
         if (current.extension.equals("pdf", ignoreCase = true)) {
-            pages = withContext(Dispatchers.IO) {
-                renderPdfPages(current, maxPages = 40)
+            val (rendered, count) = withContext(Dispatchers.IO) {
+                renderPdfPages(current, maxPages = 80)
             }
+            pages = rendered
+            totalPdfPages = count
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose { viewModel.clearOpenedFile() }
+        onDispose {
+            viewModel.clearOpenedFile()
+        }
     }
+
+    val currentVisiblePage by remember {
+        derivedStateOf { (pdfListState.firstVisibleItemIndex + 1).coerceAtLeast(1) }
+    }
+    val hasReadableContent = pages.isNotEmpty() || docxParagraphs.isNotEmpty()
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
+                    }
+                    Column {
+                        Text("Protected Reader", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                        Text(
+                            text = if (pages.isNotEmpty()) {
+                                "Page $currentVisiblePage of ${totalPdfPages.coerceAtLeast(pages.size)} • View Only"
+                            } else {
+                                "Strict View-Only Mode"
+                            },
+                            fontSize = 11.sp,
+                            color = glass.textSecondary
+                        )
+                    }
                 }
-                Text("Protected Document Viewer", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                if (hasReadableContent) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(glass.elevatedSurface.copy(alpha = 0.85f))
+                            .border(1.dp, glass.glassBorder, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        IconButton(
+                            onClick = { applyZoom(zoomScale - 0.25f) },
+                            enabled = zoomScale > 1.01f,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.ZoomOut,
+                                contentDescription = "Zoom out",
+                                tint = if (zoomScale > 1.01f) glass.textPrimary else glass.textSecondary.copy(alpha = 0.4f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "${(zoomScale * 100f).roundToInt()}%",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = glass.accentPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    zoomScale = 1f
+                                    panOffset = Offset.Zero
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                        IconButton(
+                            onClick = { applyZoom(zoomScale + 0.25f) },
+                            enabled = zoomScale < 3.49f,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.ZoomIn,
+                                contentDescription = "Zoom in",
+                                tint = if (zoomScale < 3.49f) glass.textPrimary else glass.textSecondary.copy(alpha = 0.4f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             when {
                 loading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = CourseHubPalette.AuroraAqua)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(color = CourseHubPalette.AuroraAqua)
+                            Text("Opening protected document...", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                        }
                     }
                 }
                 error != null -> {
@@ -274,20 +383,95 @@ fun ProtectedDocumentViewerScreen(
                     }
                 }
                 pages.isNotEmpty() -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onSizeChanged { viewportSize = it }
+                            .pointerInput(docId) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (zoomScale > 1.15f) {
+                                            zoomScale = 1f
+                                            panOffset = Offset.Zero
+                                        } else {
+                                            applyZoom(2f)
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(docId) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pointerCount = event.changes.count { it.pressed }
+                                        if (pointerCount >= 2) {
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                val nextScale = (zoomScale * zoomChange).coerceIn(1f, 3.5f)
+                                                zoomScale = nextScale
+                                                panOffset = clampOffset(panOffset + panChange, nextScale)
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        } else if (zoomScale > 1.02f) {
+                                            val panChange = event.calculatePan()
+                                            if (panChange != Offset.Zero) {
+                                                panOffset = clampOffset(panOffset + panChange, zoomScale)
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
                     ) {
-                        items(pages.size) { index ->
-                            Image(
-                                bitmap = pages[index].asImageBitmap(),
-                                contentDescription = "Page ${index + 1}",
-                                contentScale = ContentScale.FillWidth,
+                        LazyColumn(
+                            state = pdfListState,
+                            userScrollEnabled = zoomScale <= 1.02f,
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 72.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                }
+                        ) {
+                            items(pages.size) { index ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Image(
+                                        bitmap = pages[index].asImageBitmap(),
+                                        contentDescription = "Page ${index + 1}",
+                                        contentScale = ContentScale.FillWidth,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White)
+                                    )
+                                    Text(
+                                        text = "Page ${index + 1} / ${pages.size}",
+                                        fontSize = 10.sp,
+                                        color = glass.textSecondary,
+                                        modifier = Modifier.align(Alignment.End)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (zoomScale > 1.02f) {
+                            GlassBadge(
+                                text = "Pinch or drag to pan • Double-tap to reset",
+                                color = glass.accentPrimary,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White)
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 14.dp)
+                                    .clickable {
+                                        zoomScale = 1f
+                                        panOffset = Offset.Zero
+                                    }
                             )
                         }
                     }
@@ -299,11 +483,16 @@ fun ProtectedDocumentViewerScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         item {
-                            GlassBadge("Protected Native DOCX Reader", CourseHubPalette.AuroraAqua)
+                            GlassBadge("Protected Native DOCX Reader • View Only", CourseHubPalette.AuroraAqua)
                         }
                         items(docxParagraphs) { para ->
                             LiquidGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
-                                Text(para, style = MaterialTheme.typography.bodyLarge, color = glass.textPrimary)
+                                Text(
+                                    text = para,
+                                    fontSize = (15f * zoomScale.coerceIn(1f, 2.2f)).sp,
+                                    lineHeight = (22f * zoomScale.coerceIn(1f, 2.2f)).sp,
+                                    color = glass.textPrimary
+                                )
                             }
                         }
                     }
@@ -333,15 +522,23 @@ fun ProtectedDocumentViewerScreen(
     }
 }
 
-private fun renderPdfPages(file: File, maxPages: Int): List<Bitmap> = runCatching {
+private fun renderPdfPages(file: File, maxPages: Int): Pair<List<Bitmap>, Int> = runCatching {
     val result = mutableListOf<Bitmap>()
+    var totalCount = 0
     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
         PdfRenderer(fd).use { renderer ->
-            val count = minOf(renderer.pageCount, maxPages)
+            totalCount = renderer.pageCount
+            val count = minOf(totalCount, maxPages)
+            val maxWidth = when {
+                count <= 25 -> 1440
+                count <= 55 -> 1120
+                else -> 900
+            }
             for (i in 0 until count) {
                 renderer.openPage(i).use { page ->
-                    val width = (page.width * 2).coerceAtMost(1440)
-                    val height = (page.height * (width.toFloat() / page.width.coerceAtLeast(1))).toInt()
+                    val width = (page.width * 2).coerceIn(720, maxWidth)
+                    val height = (page.height * (width.toFloat() / page.width.coerceAtLeast(1))).toInt().coerceAtLeast(1)
+                    // Android PdfRenderer requires ARGB_8888 format
                     val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     bmp.eraseColor(android.graphics.Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -350,5 +547,5 @@ private fun renderPdfPages(file: File, maxPages: Int): List<Bitmap> = runCatchin
             }
         }
     }
-    result
-}.getOrDefault(emptyList())
+    result to totalCount
+}.getOrDefault(emptyList<Bitmap>() to 0)

@@ -16,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -874,8 +873,16 @@ fun LazyListScope.adminEnterpriseAnnouncementsSection(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("indefinite" to "No Expiry", "24h" to "24 Hours", "7d" to "7 Days", "30d" to "30 Days").forEach { (wire, label) ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(
+                            listOf(
+                                "indefinite" to "No Expiry",
+                                "6h" to "6 Hours",
+                                "24h" to "24 Hours",
+                                "3d" to "3 Days",
+                                "7d" to "7 Days"
+                            )
+                        ) { (wire, label) ->
                             GlassBadge(
                                 text = label,
                                 color = if (durationPreset == wire) glass.accentPrimary else glass.textSecondary,

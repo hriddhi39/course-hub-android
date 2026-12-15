@@ -3,11 +3,6 @@ package com.coursehub.hriddhi.lms.feature.student
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,11 +46,16 @@ import com.coursehub.hriddhi.lms.data.model.UserSessionState
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.DocumentRepository
 import com.coursehub.hriddhi.lms.data.repository.PresenceRepository
+import com.coursehub.hriddhi.lms.data.repository.PresenceTimeFormatter
 import com.coursehub.hriddhi.lms.data.repository.StudentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
@@ -77,6 +77,8 @@ class StudentViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val unreadNotifications: StateFlow<Int> = studentRepository.observeUnreadNotificationCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    val weeklyStudyLogs: StateFlow<List<CachedDailyStudyLogEntity>> = studentRepository.observeWeeklyStudyLogs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
@@ -100,7 +102,7 @@ class StudentViewModel @Inject constructor(
         viewModelScope.launch {
             _isRefreshing.value = true
             val res = studentRepository.refreshDashboardData(uid)
-            documentRepository.refreshDocuments()
+            documentRepository.refreshDocuments(userId = uid, isAdminOverride = session.value?.isAdmin)
             _isRefreshing.value = false
             if (showToast) {
                 res.onSuccess { authRepository.emitToast("Synced latest courses & updates ✓") }
@@ -143,9 +145,25 @@ class StudentViewModel @Inject constructor(
         }
     }
 
-    fun syncProgress(courseId: String, lessonId: String, position: Int, completed: Boolean) {
+    fun syncProgress(
+        courseId: String,
+        lessonId: String,
+        position: Int,
+        completed: Boolean,
+        watchedDeltaSeconds: Int = 0,
+        explicitCompletionToggle: Boolean = false
+    ) {
+        val uid = session.value?.userId
         viewModelScope.launch {
-            studentRepository.syncLessonProgress(courseId, lessonId, position, completed)
+            studentRepository.syncLessonProgress(
+                userId = uid,
+                courseId = courseId,
+                lessonId = lessonId,
+                positionSeconds = position,
+                isCompleted = completed,
+                watchedDeltaSeconds = watchedDeltaSeconds,
+                explicitCompletionToggle = explicitCompletionToggle
+            )
         }
     }
 
@@ -213,6 +231,7 @@ fun StudentDashboardScreen(
     val bookmarks by viewModel.bookmarks.collectAsState()
     val announcements by viewModel.announcements.collectAsState()
     val unreadNotifs by viewModel.unreadNotifications.collectAsState()
+    val weeklyStudyLogs by viewModel.weeklyStudyLogs.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
     val glass = LocalGlassColors.current
     val isEmeraldAurora = LocalGlassUiStyle.current == GlassUiStyle.EMERALD_AURORA
@@ -225,26 +244,39 @@ fun StudentDashboardScreen(
     val avgProgress = if (enrolled.isEmpty()) 0 else enrolled.map { it.progressPercent }.average().toInt()
     val totalCompletedLessons = enrolled.sumOf { it.completedLessons }
 
-    val todayDayIndex = remember { (LocalDate.now().dayOfWeek.value - 1).coerceIn(0, 6) }
-    val dayNames = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-    val (activityBars, activityDetails) = remember(totalCompletedLessons, enrolled.size, bookmarks.size, todayDayIndex) {
-        val totalEffort = (totalCompletedLessons * 2 + enrolled.size * 3 + bookmarks.size).toFloat()
-        if (totalEffort <= 0f) {
-            val zeros = List(7) { 0f }
-            val details = dayNames.map { "$it • 0 lessons completed" }
-            zeros to details
-        } else {
-            val weights = listOf(0.45f, 0.70f, 0.55f, 0.85f, 0.65f, 0.50f, 0.40f)
-            val vals = (0 until 7).map { idx ->
-                if (idx == todayDayIndex) totalEffort
-                else (totalEffort * weights[idx]).coerceAtLeast(1f)
-            }
-            val details = (0 until 7).map { idx ->
-                val dayTag = if (idx == todayDayIndex) "${dayNames[idx]} (Today)" else dayNames[idx]
-                "$dayTag • ${vals[idx].toInt()} study pts ($totalCompletedLessons done)"
-            }
-            vals to details
+    val dhakaZone = remember { ZoneId.of("Asia/Dhaka") }
+    val todayDate = remember { LocalDate.now(dhakaZone) }
+    val last7Dates = remember(todayDate) { (6L downTo 0L).map { todayDate.minusDays(it) } }
+    val dayNames = remember(last7Dates) {
+        last7Dates.map { it.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH).take(3) }
+    }
+    val todayDayIndex = 6
+    val weeklyTotalSeconds = remember(weeklyStudyLogs, last7Dates) {
+        val logMap = weeklyStudyLogs.associateBy { it.studyDate }
+        last7Dates.sumOf { d -> logMap[d.format(DateTimeFormatter.ISO_LOCAL_DATE)]?.watchedSeconds ?: 0 }
+    }
+    val (activityBars, activityDetails) = remember(weeklyStudyLogs, last7Dates, dayNames) {
+        val logMap = weeklyStudyLogs.associateBy { it.studyDate }
+        val vals = last7Dates.map { d ->
+            val log = logMap[d.format(DateTimeFormatter.ISO_LOCAL_DATE)]
+            val sec = log?.watchedSeconds ?: 0
+            val comp = log?.completedLessons ?: 0
+            // Bar height uses watched minutes (with a small floor if only lessons were marked done)
+            if (sec > 0) (sec / 60f).coerceAtLeast(1f)
+            else if (comp > 0) (comp * 5f)
+            else 0f
         }
+        val details = last7Dates.mapIndexed { idx, d ->
+            val log = logMap[d.format(DateTimeFormatter.ISO_LOCAL_DATE)]
+            val sec = log?.watchedSeconds ?: 0
+            val comp = log?.completedLessons ?: 0
+            val dayTag = if (idx == todayDayIndex) "${dayNames[idx]} (Today)" else "${dayNames[idx]} ${d.dayOfMonth}"
+            val timeStr = PresenceTimeFormatter.formatStudyDuration(sec)
+            val compStr = if (comp > 0) " • $comp ${if (comp == 1) "lesson" else "lessons"}" else ""
+            if (sec == 0 && comp == 0) "$dayTag • No study logged"
+            else "$dayTag • $timeStr$compStr"
+        }
+        vals to details
     }
 
     LazyColumn(
@@ -447,9 +479,12 @@ fun StudentDashboardScreen(
                     ) {
                         Column {
                             Text("Weekly Study Activity", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                            Text("Tap any day bar to inspect", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                            Text("Real daily study time (UTC+6)", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
                         }
-                        GlassBadge("Today: ${dayNames[todayDayIndex]}", glass.accentPrimary)
+                        GlassBadge(
+                            text = if (privacyBlur) "•••" else PresenceTimeFormatter.formatStudyDuration(weeklyTotalSeconds),
+                            color = glass.accentPrimary
+                        )
                     }
                     WeeklyActivityBarChart(
                         values = activityBars,
@@ -462,19 +497,41 @@ fun StudentDashboardScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                LiquidGlassCard(onClick = onOpenChat, modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = glass.accentPrimary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Message Admin", color = glass.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                LiquidGlassCard(onClick = onOpenMyCourses, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.School, contentDescription = null, tint = if (isEmeraldAurora) CourseHubPalette.EmeraldMint else CourseHubPalette.AuroraLime)
+                            Column {
+                                Text("My Courses", color = glass.textPrimary, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${enrolled.size} active • Tap to open your enrolled classes",
+                                    fontSize = 11.5.sp,
+                                    color = glass.textSecondary
+                                )
+                            }
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = glass.textSecondary)
                     }
                 }
-                LiquidGlassCard(onClick = onOpenDocuments, modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Description, contentDescription = null, tint = if (isEmeraldAurora) CourseHubPalette.EmeraldChampagne else CourseHubPalette.AuroraViolet)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Doc Vault", color = glass.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    LiquidGlassCard(onClick = onOpenChat, modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = glass.accentPrimary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Message Admin", color = glass.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    LiquidGlassCard(onClick = onOpenDocuments, modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Description, contentDescription = null, tint = if (isEmeraldAurora) CourseHubPalette.EmeraldChampagne else CourseHubPalette.AuroraViolet)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Doc Vault", color = glass.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -999,6 +1056,7 @@ fun CourseDetailAndClassroomScreen(
 
     var noteInput by remember { mutableStateOf("") }
     var currentPosSeconds by remember { mutableIntStateOf(0) }
+    var lastSyncedPosSeconds by remember(selectedLessonId) { mutableIntStateOf(-1) }
     var focusMode by remember { mutableStateOf(false) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
     var showCertificateDialog by remember { mutableStateOf(false) }
@@ -1244,14 +1302,31 @@ fun CourseDetailAndClassroomScreen(
                     isFullscreen = isVideoFullscreen,
                     onToggleFullscreen = { isVideoFullscreen = !isVideoFullscreen },
                     onPositionChanged = { sec ->
+                        val prev = if (lastSyncedPosSeconds >= 0) lastSyncedPosSeconds else activeLesson.lastPositionSeconds
+                        val delta = (sec - prev).let { diff -> if (diff in 1..45) diff else 0 }
+                        lastSyncedPosSeconds = sec
                         currentPosSeconds = sec
                         if (hasAccess) {
-                            viewModel.syncProgress(courseId, activeLesson.id, sec, activeLesson.isCompleted)
+                            viewModel.syncProgress(
+                                courseId = courseId,
+                                lessonId = activeLesson.id,
+                                position = sec,
+                                completed = activeLesson.isCompleted,
+                                watchedDeltaSeconds = delta,
+                                explicitCompletionToggle = false
+                            )
                         }
                     },
                     onLessonCompleted = {
                         if (hasAccess) {
-                            viewModel.syncProgress(courseId, activeLesson.id, currentPosSeconds, true)
+                            viewModel.syncProgress(
+                                courseId = courseId,
+                                lessonId = activeLesson.id,
+                                position = currentPosSeconds,
+                                completed = true,
+                                watchedDeltaSeconds = 0,
+                                explicitCompletionToggle = true
+                            )
                         }
                     },
                     onPlayingStateChanged = { playing ->
@@ -1411,7 +1486,14 @@ fun CourseDetailAndClassroomScreen(
                                     PearlPrimaryButton(
                                         text = if (activeLesson.isCompleted) "Completed ✓ (Tap to Unmark)" else "Mark Lesson Complete",
                                         onClick = {
-                                            viewModel.syncProgress(courseId, activeLesson.id, currentPosSeconds, !activeLesson.isCompleted)
+                                            viewModel.syncProgress(
+                                                courseId = courseId,
+                                                lessonId = activeLesson.id,
+                                                position = currentPosSeconds,
+                                                completed = !activeLesson.isCompleted,
+                                                watchedDeltaSeconds = 0,
+                                                explicitCompletionToggle = true
+                                            )
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -1557,18 +1639,22 @@ fun CourseDetailAndClassroomScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(glass.elevatedSurface.copy(alpha = 0.65f))
-                                        .clickable { stepBackOrExit() }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .background(glass.accentPrimary.copy(alpha = 0.14f))
+                                        .border(1.dp, glass.accentPrimary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                            stepBackOrExit()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.ArrowBack, contentDescription = null, tint = glass.accentPrimary, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Rounded.ArrowBack, contentDescription = null, tint = glass.accentPrimary, modifier = Modifier.size(15.dp))
                                     val backLabel = when {
                                         activeChapterFolder != null && activeSubjectGroup != null ->
                                             "Back to ${activeSubjectGroup.subjectTitle} Chapters"
                                         activeChapterFolder != null -> "Back to All Chapters"
                                         else -> "Back to All Subjects"
                                     }
-                                    Text(backLabel, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = glass.accentPrimary)
+                                    Text(backLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = glass.accentPrimary)
                                 }
                             }
                         }
@@ -1738,15 +1824,8 @@ fun CourseDetailAndClassroomScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        GlassBadge("VIEW ONLY", CourseHubPalette.AuroraAmber)
                                         GlassBadge(doc.fileType.uppercase(), glass.accentPrimary)
-                                        if (!doc.localFilePath.isNullOrBlank()) {
-                                            Icon(
-                                                Icons.Rounded.Check,
-                                                contentDescription = "Cached",
-                                                tint = CourseHubPalette.AuroraLime,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
                                     }
                                 }
                             }

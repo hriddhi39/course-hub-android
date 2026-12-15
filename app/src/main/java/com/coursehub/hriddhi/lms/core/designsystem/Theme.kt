@@ -39,14 +39,6 @@ object CourseHubPalette {
     val Obsidian850 = Color(0xFF111A36)
     val Obsidian800 = Color(0xFF1A264D)
 
-    // Obsidian Liquid Clear (WWDC Clear + Obsidian Dark Graphite)
-    val Graphite950 = Color(0xFF0B0D10)
-    val Graphite900 = Color(0xFF13161B)
-    val Graphite850 = Color(0xFF1B1F26)
-    val Graphite800 = Color(0xFF252A33)
-    val LiquidSilver = Color(0xFFE5ECF6)
-    val LiquidCyan = Color(0xFF38BDF8)
-
     // Water Ripple UI (Deep Charcoal Liquid + Apple Optical Glass)
     val DeepWater950 = Color(0xFF05080E)
     val DeepWater900 = Color(0xFF0B111C)
@@ -171,26 +163,6 @@ private val LightGlassColors = GlassColors(
     accentSecondary = Color(0xFF7C3AED)
 )
 
-private val ObsidianLiquidClearGlassColors = GlassColors(
-    isDark = true,
-    baseBg = CourseHubPalette.Graphite950,
-    cardGradientStart = Color(0x2AFFFFFF),
-    cardGradientMid = Color(0xB8181C22),
-    cardGradientEnd = Color(0xD9101317),
-    topGloss = Color(0x36FFFFFF),
-    elevatedSurface = Color(0xCC14171D),
-    glassBorder = Color(0x34E2E8F0),
-    specularHighlight = Color(0xBDFFFFFF),
-    textPrimary = Color(0xFFF8FAFC),
-    textSecondary = Color(0xFF9AA4B2),
-    aura1 = Color(0x24CBD5E1),
-    aura2 = CourseHubPalette.LiquidCyan.copy(alpha = 0.18f),
-    aura3 = Color(0x1C94A3B8),
-    aura4 = CourseHubPalette.AuroraMint.copy(alpha = 0.14f),
-    accentPrimary = CourseHubPalette.LiquidCyan,
-    accentSecondary = CourseHubPalette.LiquidSilver
-)
-
 private val EmeraldAuroraGlassColors = GlassColors(
     isDark = true,
     baseBg = CourseHubPalette.EmeraldDeepBase,
@@ -285,22 +257,6 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = CourseHubPalette.DarkTextPrimary,
     surfaceVariant = CourseHubPalette.Obsidian850,
     onSurfaceVariant = CourseHubPalette.DarkTextSecondary,
-    error = CourseHubPalette.AuroraCoral,
-    onError = Color.White
-)
-
-private val ObsidianClearColorScheme = darkColorScheme(
-    primary = CourseHubPalette.LiquidCyan,
-    onPrimary = CourseHubPalette.Graphite950,
-    secondary = CourseHubPalette.LiquidSilver,
-    onSecondary = CourseHubPalette.Graphite950,
-    tertiary = CourseHubPalette.AuroraMint,
-    background = CourseHubPalette.Graphite950,
-    onBackground = Color(0xFFF8FAFC),
-    surface = CourseHubPalette.Graphite900,
-    onSurface = Color(0xFFF8FAFC),
-    surfaceVariant = CourseHubPalette.Graphite850,
-    onSurfaceVariant = Color(0xFF9AA4B2),
     error = CourseHubPalette.AuroraCoral,
     onError = Color.White
 )
@@ -448,23 +404,6 @@ private fun applyAccentTint(
             )
         }
     }
-    if (style == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR) {
-        return when (tint) {
-            GlassAccentTint.AURORA_AQUA -> base
-            GlassAccentTint.ROYAL_VIOLET -> base.copy(
-                aura2 = CourseHubPalette.AuroraViolet.copy(alpha = 0.20f),
-                aura4 = Color(0x1ECBD5E1),
-                accentPrimary = CourseHubPalette.AuroraViolet,
-                accentSecondary = CourseHubPalette.LiquidSilver
-            )
-            GlassAccentTint.EMERALD_MINT -> base.copy(
-                aura2 = CourseHubPalette.AuroraMint.copy(alpha = 0.20f),
-                aura4 = CourseHubPalette.LiquidCyan.copy(alpha = 0.14f),
-                accentPrimary = CourseHubPalette.AuroraMint,
-                accentSecondary = CourseHubPalette.LiquidSilver
-            )
-        }
-    }
     if (style == GlassUiStyle.WATER_RIPPLE) {
         return when (tint) {
             GlassAccentTint.AURORA_AQUA -> base
@@ -539,7 +478,6 @@ fun CourseHubTheme(
     val basePalette = when (resolvedStyle) {
         GlassUiStyle.EMERALD_AURORA -> EmeraldAuroraGlassColors
         GlassUiStyle.DARK_LIQUID_FLUID -> DarkLiquidFluidGlassColors
-        GlassUiStyle.OBSIDIAN_LIQUID_CLEAR -> ObsidianLiquidClearGlassColors
         GlassUiStyle.WATER_RIPPLE -> WaterRippleDarkGlassColors
         GlassUiStyle.CLASSIC -> if (darkTheme) DarkGlassColors else LightGlassColors
     }
@@ -587,8 +525,6 @@ fun CourseHubTheme(
             EmeraldAuroraColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         resolvedStyle == GlassUiStyle.DARK_LIQUID_FLUID ->
             DarkLiquidFluidColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
-        resolvedStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR ->
-            ObsidianClearColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         resolvedStyle == GlassUiStyle.WATER_RIPPLE ->
             WaterRippleColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         darkTheme ->

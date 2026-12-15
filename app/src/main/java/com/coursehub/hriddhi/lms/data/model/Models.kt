@@ -123,8 +123,17 @@ data class DocumentDto(
     @SerialName("storage_path") val storagePath: String = "",
     @SerialName("file_size_bytes") val fileSizeBytes: Long = 0L,
     @SerialName("allow_download") val allowDownload: Boolean = false,
+    @SerialName("is_hidden") val isHidden: Boolean = false,
+    @SerialName("access_mode") val accessMode: String = "course_enrolled",
+    @SerialName("allowed_student_ids") val allowedStudentIds: List<String> = emptyList(),
     @SerialName("expires_at") val expiresAt: String? = null,
     @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class DocumentStudentAccessDto(
+    @SerialName("document_id") val documentId: String,
+    @SerialName("user_id") val userId: String
 )
 
 @Serializable
@@ -284,6 +293,15 @@ data class PlatformSettingsDto(
 )
 
 @Serializable
+data class LastWatchedDto(
+    @SerialName("course_id") val courseId: String = "",
+    @SerialName("course_title") val courseTitle: String = "",
+    @SerialName("lesson_id") val lessonId: String = "",
+    @SerialName("lesson_title") val lessonTitle: String = "",
+    @SerialName("last_accessed_at") val lastAccessedAt: String = ""
+)
+
+@Serializable
 data class AdminStudentDto(
     val id: String,
     @SerialName("full_name") val fullName: String = "",
@@ -292,9 +310,31 @@ data class AdminStudentDto(
     val status: String = "active",
     @SerialName("must_change_password") val mustChangePassword: Boolean = false,
     @SerialName("suspended_reason") val suspendedReason: String? = null,
+    @SerialName("last_login_at") val lastLoginAt: String? = null,
+    @SerialName("never_logged_in") val neverLoggedIn: Boolean? = null,
+    @SerialName("last_watched") val lastWatched: LastWatchedDto? = null,
     @SerialName("created_at") val createdAt: String = "",
     val roles: List<String> = listOf("student"),
     val activeCoursesCount: Int = 0
+)
+
+@Serializable
+data class DailyStudyLogDto(
+    val id: String = "",
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("study_date") val studyDate: String = "",
+    @SerialName("watched_seconds") val watchedSeconds: Int = 0,
+    @SerialName("completed_lessons") val completedLessons: Int = 0,
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class BookmarkDto(
+    val id: String = "",
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("course_id") val courseId: String = "",
+    @SerialName("lesson_id") val lessonId: String = "",
+    @SerialName("created_at") val createdAt: String = ""
 )
 
 @Serializable
@@ -328,7 +368,21 @@ data class SecurityEventDto(
 @Serializable data class SendMessageRequest(val conversationId: String, val body: String? = null, val attachmentPath: String? = null, val attachmentMime: String? = null)
 @Serializable data class SendMessageResponse(val message: DirectMessageDto)
 @Serializable data class UploadPathResponse(val path: String)
-@Serializable data class ProgressRequest(val courseId: String, val lessonId: String, val lastPositionSeconds: Int, val isCompleted: Boolean)
+@Serializable data class ProgressRequest(
+    val courseId: String,
+    val lessonId: String,
+    val lastPositionSeconds: Int,
+    val isCompleted: Boolean,
+    val watchedDeltaSeconds: Int = 0,
+    val explicitCompletionToggle: Boolean = false
+)
+@Serializable data class LoginEventRequest(
+    val email: String? = null,
+    val status: String = "success",
+    val platform: String = "android",
+    val deviceLabel: String? = null
+)
+
 @Serializable data class ProgressResponse(val progress: LessonProgressDto? = null, val progressPercent: Int = 0)
 @Serializable data class SaveNoteRequest(val courseId: String, val lessonId: String, val noteContent: String, val timestampSeconds: Int)
 @Serializable data class SaveNoteResponse(val note: StudentNoteDto)
@@ -402,10 +456,13 @@ data class AdminAnnouncementRequest(
 @Serializable data class DeleteDocumentRequest(val id: String)
 @Serializable data class UpdateDocumentRequest(
     val id: String,
-    val title: String,
-    val category: String,
-    val courseId: String,
-    val allowDownload: Boolean
+    val title: String? = null,
+    val category: String? = null,
+    val courseId: String? = null,
+    val allowDownload: Boolean = false,
+    val isHidden: Boolean? = null,
+    val accessMode: String? = null,
+    val allowedStudentIds: List<String>? = null
 )
 
 @Serializable
@@ -610,6 +667,7 @@ data class RbacUserSummaryDto(
 @Serializable
 data class AdminRbacResponse(
     val migrationReady: Boolean = false,
+    val activeSuperAdminCount: Int? = null,
     val catalog: List<RbacPermissionMetaDto> = emptyList(),
     val roles: List<RbacRoleDto> = emptyList(),
     val users: List<RbacUserSummaryDto> = emptyList()
@@ -622,7 +680,9 @@ data class AdminRbacActionRequest(
     val displayName: String? = null,
     val description: String? = null,
     val permissions: List<String>? = null,
-    val userId: String? = null
+    val userId: String? = null,
+    val confirmText: String? = null,
+    val reauthPassword: String? = null
 )
 
 @Serializable

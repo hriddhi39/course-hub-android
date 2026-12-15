@@ -6,11 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -105,7 +100,7 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             coroutineScope {
                 launch { runCatching { studentRepository.refreshDashboardData(uid) } }
-                launch { runCatching { documentRepository.refreshDocuments() } }
+                launch { runCatching { documentRepository.refreshDocuments(userId = uid, isAdminOverride = session.value?.isAdmin) } }
             }
         }
     }
@@ -212,7 +207,7 @@ class AdminViewModel @Inject constructor(
                     documents = docsRes.getOrDefault(it.documents)
                 )
             }
-            viewModelScope.launch { runCatching { documentRepository.refreshDocuments() } }
+            viewModelScope.launch { runCatching { documentRepository.refreshDocuments(userId = session.value?.userId, isAdminOverride = session.value?.isAdmin) } }
             if (showToast) {
                 docsRes
                     .onSuccess { authRepository.emitToast("Documents synced ✓") }
@@ -675,7 +670,6 @@ class AdminViewModel @Inject constructor(
         slideTitle: String? = null,
         slidePdfUri: Uri? = null,
         slidePdfName: String = "",
-        slideAllowDownload: Boolean = false,
         chapterTitle: String = "Lecture Notes",
         onSuccess: () -> Unit = {}
     ) {
@@ -694,8 +688,7 @@ class AdminViewModel @Inject constructor(
                     fileName = slidePdfName.ifBlank { "slide.pdf" },
                     courseId = courseId,
                     title = docTitle,
-                    category = chapterTitle,
-                    allowDownload = slideAllowDownload
+                    category = chapterTitle
                 )
                 if (uploadRes.isFailure) {
                     _uiState.update {
@@ -745,7 +738,6 @@ class AdminViewModel @Inject constructor(
         existingDocumentId: String? = null,
         slidePdfUri: Uri? = null,
         slidePdfName: String = "",
-        slideAllowDownload: Boolean = false,
         chapterTitle: String = "Lecture Notes",
         onSuccess: () -> Unit = {}
     ) {
@@ -763,8 +755,7 @@ class AdminViewModel @Inject constructor(
                     fileName = slidePdfName.ifBlank { "slide.pdf" },
                     courseId = courseId,
                     title = docTitle,
-                    category = chapterTitle,
-                    allowDownload = slideAllowDownload
+                    category = chapterTitle
                 )
                 if (uploadRes.isFailure) {
                     _uiState.update {
@@ -876,18 +867,33 @@ class AdminViewModel @Inject constructor(
         courseId: String,
         title: String,
         category: String,
-        allowDownload: Boolean,
+        isHidden: Boolean = false,
+        accessMode: String = "course_enrolled",
+        allowedStudentIds: List<String> = emptyList(),
         onSuccess: () -> Unit = {}
     ) {
         if (courseId.isBlank() || title.isBlank()) {
             _uiState.update { it.copy(error = "Select a course and enter document title.") }
             return
         }
+        if (accessMode == "selected_students" && allowedStudentIds.isEmpty()) {
+            _uiState.update { it.copy(error = "Select at least 1 student for Specific Student access mode.") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isUploading = true, error = null) }
-            adminRepository.uploadDocument(uri, fileName, courseId, title, category, allowDownload)
+            adminRepository.uploadDocument(
+                uri = uri,
+                fileName = fileName,
+                courseId = courseId,
+                title = title,
+                category = category,
+                isHidden = isHidden,
+                accessMode = accessMode,
+                allowedStudentIds = allowedStudentIds
+            )
                 .onSuccess {
-                    _uiState.update { it.copy(isUploading = false, feedback = "Document uploaded to Protected Vault!") }
+                    _uiState.update { it.copy(isUploading = false, feedback = "View-only document uploaded to Vault!") }
                     authRepository.emitToast("Document uploaded ✓")
                     onSuccess()
                     refreshDocumentsOnly(showToast = false)
@@ -903,7 +909,9 @@ class AdminViewModel @Inject constructor(
         title: String,
         category: String,
         courseId: String,
-        allowDownload: Boolean,
+        isHidden: Boolean = false,
+        accessMode: String = "course_enrolled",
+        allowedStudentIds: List<String> = emptyList(),
         onSuccess: () -> Unit = {}
     ) {
         if (docId.isBlank() || title.isBlank() || courseId.isBlank()) {
@@ -912,7 +920,15 @@ class AdminViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, error = null) }
-            adminRepository.updateDocument(docId, title, category, courseId, allowDownload)
+            adminRepository.updateDocument(
+                docId = docId,
+                title = title,
+                category = category,
+                courseId = courseId,
+                isHidden = isHidden,
+                accessMode = accessMode,
+                allowedStudentIds = allowedStudentIds
+            )
                 .onSuccess {
                     _uiState.update { st ->
                         st.copy(
@@ -922,7 +938,10 @@ class AdminViewModel @Inject constructor(
                                     title = title.trim(),
                                     category = category.trim().ifBlank { "Lecture Notes" },
                                     courseId = courseId,
-                                    allowDownload = allowDownload
+                                    allowDownload = false,
+                                    isHidden = isHidden,
+                                    accessMode = accessMode,
+                                    allowedStudentIds = if (accessMode == "selected_students") allowedStudentIds else emptyList()
                                 ) else it
                             },
                             feedback = "Document updated ✓"
@@ -938,6 +957,25 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    fun toggleDocumentVisibility(docId: String, nextHidden: Boolean) {
+        val prevDocs = _uiState.value.documents
+        _uiState.update { st ->
+            st.copy(documents = st.documents.map { if (it.id == docId) it.copy(isHidden = nextHidden) else it })
+        }
+        viewModelScope.launch {
+            adminRepository.toggleDocumentVisibility(docId, nextHidden)
+                .onSuccess {
+                    val label = if (nextHidden) "Document hidden from students ✓" else "Document visible to students ✓"
+                    _uiState.update { it.copy(feedback = label) }
+                    authRepository.emitToast(label)
+                    syncLocalAppCachesInBackground()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(documents = prevDocs, error = e.message) }
+                }
+        }
+    }
+
     fun deleteDocument(docId: String) {
         val prevDocs = _uiState.value.documents
         _uiState.update { st -> st.copy(documents = st.documents.filterNot { it.id == docId }) }
@@ -946,35 +984,11 @@ class AdminViewModel @Inject constructor(
                 .onSuccess {
                     _uiState.update { it.copy(feedback = "Document removed from vault.") }
                     authRepository.emitToast("Document deleted ✓")
-                    viewModelScope.launch { runCatching { documentRepository.refreshDocuments() } }
+                    viewModelScope.launch { runCatching { documentRepository.refreshDocuments(userId = session.value?.userId, isAdminOverride = session.value?.isAdmin) } }
                 }
                 .onFailure { e ->
                     _uiState.update { it.copy(documents = prevDocs, error = e.message) }
                 }
-        }
-    }
-
-    fun publishAnnouncement(
-        title: String,
-        content: String,
-        targetScope: String,
-        courseId: String?,
-        onSuccess: () -> Unit = {}
-    ) {
-        if (title.isBlank() || content.isBlank()) {
-            _uiState.update { it.copy(error = "Enter announcement title and content.") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, error = null) }
-            adminRepository.publishAnnouncement(title, content, targetScope, courseId)
-                .onSuccess { count ->
-                    _uiState.update { it.copy(isSaving = false, feedback = "Announcement broadcast to $count users.") }
-                    authRepository.emitToast("Broadcast sent to $count users ✓")
-                    onSuccess()
-                    syncLocalAppCachesInBackground()
-                }
-                .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
         }
     }
 
@@ -1140,12 +1154,18 @@ fun AdminControlCenterScreen(
                         )
                     }
                     AnimatedRefreshButton(
-                        isRefreshing = state.isLoading || state.isRefreshingCourses || state.isRefreshingDocs || state.isRefreshingLive,
+                        isRefreshing = state.isLoading || state.isRefreshingCourses || state.isRefreshingDocs || state.isRefreshingLive ||
+                            enterpriseState.isLoadingStaffActivity || enterpriseState.isLoadingAnnouncements ||
+                            enterpriseState.isLoadingRbac || enterpriseState.isLoadingUpdates,
                         onClick = {
                             when (activeTab) {
                                 "Courses & Videos" -> viewModel.refreshCoursesOnly(showToast = true)
                                 "PDF & DOCX Vault" -> viewModel.refreshDocumentsOnly(showToast = true)
                                 "Live Activity" -> viewModel.refreshLiveActivityOnly(showToast = true)
+                                "Staff Activity" -> enterpriseViewModel.loadStaffActivity(showToast = true)
+                                "Announcements" -> enterpriseViewModel.loadAnnouncements(showToast = true)
+                                "Custom Roles" -> enterpriseViewModel.loadRbac(showToast = true)
+                                "App Updates" -> enterpriseViewModel.loadUpdates(showToast = true)
                                 else -> viewModel.refreshAll(showToast = true)
                             }
                         }
@@ -1216,6 +1236,9 @@ fun AdminControlCenterScreen(
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        val studentOnlyList = remember(state.students) { state.students.filterNot { it.isStaffAccount() } }
+                        val publishedCoursesCount = remember(state.courses) { state.courses.count { it.publicationStatus.equals("published", ignoreCase = true) } }
+                        val draftCoursesCount = remember(state.courses) { state.courses.size - publishedCoursesCount }
                         LiquidGlassCard(
                             onClick = { if ("Students" in tabs) activeTab = "Students" },
                             modifier = Modifier.weight(1f)
@@ -1225,9 +1248,9 @@ fun AdminControlCenterScreen(
                                     Text("Total Students", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
                                     Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = glass.accentPrimary, modifier = Modifier.size(15.dp))
                                 }
-                                AnimatedStatNumber(value = state.students.size, color = glass.accentPrimary)
+                                AnimatedStatNumber(value = studentOnlyList.size, color = glass.accentPrimary)
                                 Text(
-                                    "${state.students.count { it.status == "active" }} active • ${state.students.count { it.status == "suspended" }} suspended",
+                                    "${studentOnlyList.count { it.status == "active" }} active • ${studentOnlyList.count { it.status == "suspended" }} suspended",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = glass.textSecondary
                                 )
@@ -1242,8 +1265,13 @@ fun AdminControlCenterScreen(
                                     Text("Published Courses", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
                                     Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = CourseHubPalette.AuroraLime, modifier = Modifier.size(15.dp))
                                 }
-                                AnimatedStatNumber(value = state.courses.size, color = CourseHubPalette.AuroraLime)
-                                Text("${state.lessons.size} lectures", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
+                                AnimatedStatNumber(value = publishedCoursesCount, color = CourseHubPalette.AuroraLime)
+                                Text(
+                                    if (draftCoursesCount > 0) "${state.lessons.size} lectures • $draftCoursesCount hidden"
+                                    else "${state.lessons.size} lectures",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.textSecondary
+                                )
                             }
                         }
                     }
@@ -1259,8 +1287,18 @@ fun AdminControlCenterScreen(
                                     Text("Active Enrollments", color = glass.textSecondary, style = MaterialTheme.typography.labelMedium)
                                     Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = CourseHubPalette.AuroraViolet, modifier = Modifier.size(15.dp))
                                 }
+                                val activeNonExpiredEnrollments = remember(state.enrollments) {
+                                    val nowTs = Instant.now()
+                                    state.enrollments.count { e ->
+                                        e.status == "active" && (
+                                            e.expiresAt.isNullOrBlank() || runCatching {
+                                                Instant.parse(e.expiresAt).isAfter(nowTs)
+                                            }.getOrDefault(true)
+                                        )
+                                    }
+                                }
                                 AnimatedStatNumber(
-                                    value = state.enrollments.count { it.status == "active" },
+                                    value = activeNonExpiredEnrollments,
                                     color = CourseHubPalette.AuroraViolet
                                 )
                                 Text("Verified seats", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
@@ -1335,12 +1373,43 @@ fun AdminControlCenterScreen(
                         }
                     }
                 }
+                val mergedActivities = remember(state.liveActivities, state.students) {
+                    val activityByUser = state.liveActivities.associateBy { it.userId }
+                    val studentFallbackMap = state.students.associateBy { it.id }
+                    val enrichedExisting = state.liveActivities.map { act ->
+                        val stu = studentFallbackMap[act.userId]
+                        if (act.lastLoginAt.isNullOrBlank() && !stu?.lastLoginAt.isNullOrBlank()) {
+                            act.copy(lastLoginAt = stu?.lastLoginAt)
+                        } else act
+                    }
+                    val neverLoggedInRows = state.students
+                        .filter { !it.isStaffAccount() && it.id !in activityByUser }
+                        .map { stu ->
+                            StudentLiveActivityDto(
+                                userId = stu.id,
+                                isOnline = false,
+                                isWatching = false,
+                                lastActiveAt = "",
+                                lastLoginAt = stu.lastLoginAt,
+                                profiles = ProfileMiniDto(
+                                    id = stu.id,
+                                    fullName = stu.fullName,
+                                    email = stu.email,
+                                    status = stu.status
+                                )
+                            )
+                        }
+                    enrichedExisting + neverLoggedInRows
+                }
+
                 item {
-                    val filters = listOf("All", "Online Now", "In Class")
+                    val neverCount = mergedActivities.count { it.lastLoginAt.isNullOrBlank() && it.lastActiveAt.isBlank() }
+                    val filters = listOf("All", "Online Now", "In Class", "Never Logged In")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filters) { f ->
+                            val label = if (f == "Never Logged In" && neverCount > 0) "$f ($neverCount)" else f
                             GlassBadge(
-                                text = f,
+                                text = label,
                                 color = if (liveFilter == f) glass.accentPrimary else glass.textSecondary,
                                 modifier = Modifier.clickable {
                                     triggerHaptic(HapticFeedbackType.TextHandleMove)
@@ -1351,11 +1420,13 @@ fun AdminControlCenterScreen(
                     }
                 }
 
-                val filteredActivities = state.liveActivities.filter { act ->
+                val filteredActivities = mergedActivities.filter { act ->
                     val isLive = act.isOnline && PresenceTimeFormatter.isRecentlyActive(act.lastActiveAt)
+                    val isNeverLoggedIn = act.lastLoginAt.isNullOrBlank() && act.lastActiveAt.isBlank()
                     when (liveFilter) {
                         "Online Now" -> isLive
                         "In Class" -> isLive && act.isWatching
+                        "Never Logged In" -> isNeverLoggedIn
                         else -> true
                     }
                 }
@@ -1402,14 +1473,17 @@ fun AdminControlCenterScreen(
                                             )
                                         }
                                     }
+                                    val neverLoggedIn = act.lastLoginAt.isNullOrBlank() && act.lastActiveAt.isBlank()
                                     val statusColor = when {
                                         isWatchingNow -> glass.accentPrimary
                                         isLive -> CourseHubPalette.AuroraLime
+                                        neverLoggedIn -> CourseHubPalette.AuroraAmber
                                         else -> glass.textSecondary
                                     }
                                     val statusLabel = when {
                                         isWatchingNow -> "● Watching Class"
                                         isLive -> "● Active Now"
+                                        neverLoggedIn -> "Never Logged In"
                                         else -> "Offline"
                                     }
                                     GlassBadge(statusLabel, statusColor)
@@ -1438,20 +1512,20 @@ fun AdminControlCenterScreen(
                                 } else {
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
-                                            text = "Last active: ${PresenceTimeFormatter.formatRelativeTime(act.lastActiveAt)}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = glass.textSecondary
+                                            text = "Last login: ${if (act.lastLoginAt.isNullOrBlank()) "Never logged in" else PresenceTimeFormatter.formatRelativeTime(act.lastLoginAt)}",
+                                            fontSize = 12.sp,
+                                            color = if (act.lastLoginAt.isNullOrBlank()) CourseHubPalette.AuroraAmber else glass.textSecondary
                                         )
-                                        if (!act.lastLoginAt.isNullOrBlank()) {
+                                        if (act.lastActiveAt.isNotBlank()) {
                                             Text(
-                                                text = "Last login: ${PresenceTimeFormatter.formatRelativeTime(act.lastLoginAt)}",
-                                                fontSize = 12.sp,
-                                                color = glass.textSecondary.copy(alpha = 0.85f)
+                                                text = "Last active: ${PresenceTimeFormatter.formatRelativeTime(act.lastActiveAt)}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = glass.textSecondary
                                             )
                                         }
                                         if (!act.lastWatchedLessonTitle.isNullOrBlank()) {
                                             Text(
-                                                text = "Last class: ${act.lastWatchedCourseTitle ?: "Course"} • ${act.lastWatchedLessonTitle} (${PresenceTimeFormatter.formatRelativeTime(act.lastWatchedAt)})",
+                                                text = "Last watched: ${act.lastWatchedCourseTitle ?: "Course"} • ${act.lastWatchedLessonTitle} (${PresenceTimeFormatter.formatRelativeTime(act.lastWatchedAt)})",
                                                 fontSize = 12.sp,
                                                 color = glass.accentPrimary
                                             )
@@ -1504,10 +1578,12 @@ fun AdminControlCenterScreen(
                 item {
                     val staffTotal = state.students.count { it.isStaffAccount() }
                     val studentOnlyTotal = state.students.size - staffTotal
+                    val neverLoggedTotal = state.students.count { it.neverLoggedIn == true || it.lastLoginAt.isNullOrBlank() }
                     val filterOptions = listOf(
                         "All" to "All (${state.students.size})",
                         "Students" to "Students Only ($studentOnlyTotal)",
-                        "Staff" to "Staff Only ($staffTotal)"
+                        "Staff" to "Staff Only ($staffTotal)",
+                        "NeverLoggedIn" to "Never Logged In ($neverLoggedTotal)"
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(filterOptions) { (key, label) ->
@@ -1527,6 +1603,7 @@ fun AdminControlCenterScreen(
                     val matchesType = when (studentAccountFilter) {
                         "Staff" -> st.isStaffAccount()
                         "Students" -> !st.isStaffAccount()
+                        "NeverLoggedIn" -> st.neverLoggedIn == true || st.lastLoginAt.isNullOrBlank()
                         else -> true
                     }
                     if (!matchesType) false
@@ -1568,6 +1645,21 @@ fun AdminControlCenterScreen(
                                         )
                                     }
                                     Text(st.email, style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val isNeverLogged = st.neverLoggedIn == true || st.lastLoginAt.isNullOrBlank()
+                                    Text(
+                                        text = if (isNeverLogged) "Last login: Never logged in" else "Last login: ${PresenceTimeFormatter.formatRelativeTime(st.lastLoginAt)}",
+                                        fontSize = 11.5.sp,
+                                        color = if (isNeverLogged) CourseHubPalette.AuroraAmber else glass.textSecondary
+                                    )
+                                    st.lastWatched?.takeIf { it.lessonTitle.isNotBlank() }?.let { lw ->
+                                        Text(
+                                            text = "Last watched: ${lw.courseTitle.ifBlank { "Course" }} • ${lw.lessonTitle} (${PresenceTimeFormatter.formatRelativeTime(lw.lastAccessedAt)})",
+                                            fontSize = 11.5.sp,
+                                            color = glass.accentPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                                 GlassBadge(
                                     st.status.uppercase(),
@@ -2149,7 +2241,10 @@ fun AdminControlCenterScreen(
                     var selectedCourse by remember(state.courses) { mutableStateOf(state.courses.firstOrNull()) }
                     var docTitle by remember { mutableStateOf("") }
                     var category by remember { mutableStateOf("Lecture Notes") }
-                    var allowDownload by remember { mutableStateOf(false) }
+                    var uploadHidden by remember { mutableStateOf(false) }
+                    var accessMode by remember { mutableStateOf("course_enrolled") }
+                    var selectedStudentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    var studentPickerSearch by remember { mutableStateOf("") }
                     var pickedUri by remember { mutableStateOf<Uri?>(null) }
                     var pickedFileName by remember { mutableStateOf("") }
 
@@ -2172,7 +2267,14 @@ fun AdminControlCenterScreen(
 
                     LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Upload Protected PDF / DOCX", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Upload Protected PDF / DOCX", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                GlassBadge("View-Only", CourseHubPalette.AuroraAmber)
+                            }
                             GlassDropdownSelector(
                                 label = "Target Course",
                                 items = state.courses,
@@ -2182,13 +2284,95 @@ fun AdminControlCenterScreen(
                             )
                             GlassTextField(docTitle, { docTitle = it }, "Document Title")
                             GlassTextField(category, { category = it }, "Chapter / Category (e.g. Chapter 2: Vector)")
+
+                            Text("Access Control Mode", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GlassBadge(
+                                    text = "Course Enrolled",
+                                    color = if (accessMode == "course_enrolled") glass.accentPrimary else glass.textSecondary,
+                                    modifier = Modifier.clickable {
+                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                        accessMode = "course_enrolled"
+                                    }
+                                )
+                                GlassBadge(
+                                    text = "Specific Students (${selectedStudentIds.size})",
+                                    color = if (accessMode == "selected_students") CourseHubPalette.AuroraViolet else glass.textSecondary,
+                                    modifier = Modifier.clickable {
+                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                        accessMode = "selected_students"
+                                    }
+                                )
+                            }
+
+                            if (accessMode == "selected_students") {
+                                val studentCandidates = remember(state.students, studentPickerSearch) {
+                                    val q = studentPickerSearch.trim()
+                                    state.students
+                                        .filterNot { it.isStaffAccount() }
+                                        .filter {
+                                            q.isBlank() ||
+                                                it.fullName.contains(q, ignoreCase = true) ||
+                                                it.email.contains(q, ignoreCase = true) ||
+                                                it.id.take(8).contains(q, ignoreCase = true)
+                                        }
+                                        .take(20)
+                                }
+                                GlassTextField(
+                                    value = studentPickerSearch,
+                                    onValueChange = { studentPickerSearch = it },
+                                    label = "Search students to grant access...",
+                                    leadingIcon = Icons.Rounded.Search
+                                )
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(glass.elevatedSurface.copy(alpha = 0.5f))
+                                        .border(1.dp, glass.glassBorder, RoundedCornerShape(14.dp))
+                                        .padding(8.dp)
+                                ) {
+                                    if (studentCandidates.isEmpty()) {
+                                        Text("No students found.", fontSize = 12.sp, color = glass.textSecondary)
+                                    } else {
+                                        studentCandidates.forEach { st ->
+                                            val checked = st.id in selectedStudentIds
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (checked) CourseHubPalette.AuroraViolet.copy(alpha = 0.16f) else Color.Transparent)
+                                                    .clickable {
+                                                        selectedStudentIds = if (checked) selectedStudentIds - st.id else selectedStudentIds + st.id
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(st.fullName.ifBlank { st.email }, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = glass.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(st.email, fontSize = 11.sp, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                                Icon(
+                                                    imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                                    contentDescription = null,
+                                                    tint = if (checked) CourseHubPalette.AuroraViolet else glass.textSecondary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Allow Offline In-App Cache", color = glass.textPrimary)
-                                LiquidDropletSwitch(checked = allowDownload, onCheckedChange = { allowDownload = it })
+                                Text("Upload as Hidden (Draft)", color = glass.textPrimary)
+                                LiquidDropletSwitch(checked = uploadHidden, onCheckedChange = { uploadHidden = it })
                             }
                             OutlinedButton(
                                 onClick = {
@@ -2222,9 +2406,11 @@ fun AdminControlCenterScreen(
                                         courseId = selectedCourse?.id.orEmpty(),
                                         title = docTitle,
                                         category = category,
-                                        allowDownload = allowDownload
+                                        isHidden = uploadHidden,
+                                        accessMode = accessMode,
+                                        allowedStudentIds = selectedStudentIds.toList()
                                     ) {
-                                        pickedUri = null; pickedFileName = ""; docTitle = ""
+                                        pickedUri = null; pickedFileName = ""; docTitle = ""; uploadHidden = false; selectedStudentIds = emptySet()
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth()
@@ -2233,32 +2419,59 @@ fun AdminControlCenterScreen(
                     }
                 }
                 items(state.documents, key = { it.id }) { doc ->
+                    val isSpecific = doc.accessMode.equals("selected_students", ignoreCase = true)
                     LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(doc.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                                Text(
-                                    "${doc.fileType.uppercase()} • ${doc.category} • ${if (doc.allowDownload) "Offline OK" else "View-Only"}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = glass.textSecondary
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = {
-                                    triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                    editingDocument = doc
-                                }) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit document", tint = glass.accentPrimary)
-                                }
-                                IconButton(onClick = {
-                                    pendingConfirm = PendingConfirmAction(
-                                    title = "Delete Document?",
-                                    message = "Are you sure you want to permanently delete '${doc.title}'? Students will immediately lose access.",
-                                    confirmLabel = "Delete Document",
-                                        onConfirm = { viewModel.deleteDocument(doc.id) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(doc.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                                    Text(
+                                        "${doc.fileType.uppercase()} • ${doc.category}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = glass.textSecondary
                                     )
-                                }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete document", tint = CourseHubPalette.AuroraCoral)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = {
+                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                        viewModel.toggleDocumentVisibility(doc.id, !doc.isHidden)
+                                    }) {
+                                        Icon(
+                                            imageVector = if (doc.isHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (doc.isHidden) "Show document" else "Hide document",
+                                            tint = if (doc.isHidden) CourseHubPalette.AuroraAmber else CourseHubPalette.AuroraLime
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                                        editingDocument = doc
+                                    }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit document", tint = glass.accentPrimary)
+                                    }
+                                    IconButton(onClick = {
+                                        pendingConfirm = PendingConfirmAction(
+                                            title = "Delete Document?",
+                                            message = "Are you sure you want to permanently delete '${doc.title}'? Students will immediately lose access.",
+                                            confirmLabel = "Delete Document",
+                                            onConfirm = { viewModel.deleteDocument(doc.id) }
+                                        )
+                                    }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete document", tint = CourseHubPalette.AuroraCoral)
+                                    }
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item { GlassBadge("VIEW-ONLY", CourseHubPalette.AuroraAmber) }
+                                if (doc.isHidden) {
+                                    item { GlassBadge("HIDDEN", CourseHubPalette.AuroraCoral) }
+                                } else {
+                                    item { GlassBadge("VISIBLE", CourseHubPalette.AuroraLime) }
+                                }
+                                item {
+                                    GlassBadge(
+                                        text = if (isSpecific) "SPECIFIC (${doc.allowedStudentIds.size})" else "COURSE ENROLLED",
+                                        color = if (isSpecific) CourseHubPalette.AuroraViolet else glass.accentPrimary
+                                    )
                                 }
                             }
                         }
@@ -2403,44 +2616,119 @@ fun AdminControlCenterScreen(
         var editDocCourse by remember(targetDoc, state.courses) {
             mutableStateOf(state.courses.firstOrNull { it.id == targetDoc.courseId } ?: state.courses.firstOrNull())
         }
-        var editDocAllowDownload by remember(targetDoc) { mutableStateOf(targetDoc.allowDownload) }
+        var editDocHidden by remember(targetDoc) { mutableStateOf(targetDoc.isHidden) }
+        var editAccessMode by remember(targetDoc) { mutableStateOf(targetDoc.accessMode.ifBlank { "course_enrolled" }) }
+        var editAllowedStudents by remember(targetDoc) { mutableStateOf(targetDoc.allowedStudentIds.toSet()) }
+        var editStudentSearch by remember(targetDoc) { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { editingDocument = null },
-            title = { Text("Edit Document", color = glass.textPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("Edit Document & Access", color = glass.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassTextField(editDocTitle, { editDocTitle = it }, "Document Title")
-                    GlassTextField(editDocCategory, { editDocCategory = it }, "Chapter / Category")
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.heightIn(max = 420.dp)
+                ) {
+                    item { GlassBadge("Strict View-Only • External Downloads Disabled", CourseHubPalette.AuroraAmber) }
+                    item { GlassTextField(editDocTitle, { editDocTitle = it }, "Document Title") }
+                    item { GlassTextField(editDocCategory, { editDocCategory = it }, "Chapter / Category") }
                     if (state.courses.isNotEmpty()) {
-                        GlassDropdownSelector(
-                            label = "Assigned Course",
-                            items = state.courses,
-                            selectedItem = editDocCourse,
-                            itemLabel = { it.title },
-                            onSelect = { editDocCourse = it }
-                        )
+                        item {
+                            GlassDropdownSelector(
+                                label = "Assigned Course",
+                                items = state.courses,
+                                selectedItem = editDocCourse,
+                                itemLabel = { it.title },
+                                onSelect = { editDocCourse = it }
+                            )
+                        }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Allow Offline In-App Cache", color = glass.textPrimary, style = MaterialTheme.typography.bodyMedium)
-                        LiquidDropletSwitch(checked = editDocAllowDownload, onCheckedChange = { editDocAllowDownload = it })
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Hide from Students", color = glass.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                            LiquidDropletSwitch(checked = editDocHidden, onCheckedChange = { editDocHidden = it })
+                        }
+                    }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Access Mode", style = MaterialTheme.typography.labelMedium, color = glass.textSecondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GlassBadge(
+                                    text = "Course Enrolled",
+                                    color = if (editAccessMode == "course_enrolled") glass.accentPrimary else glass.textSecondary,
+                                    modifier = Modifier.clickable { editAccessMode = "course_enrolled" }
+                                )
+                                GlassBadge(
+                                    text = "Specific (${editAllowedStudents.size})",
+                                    color = if (editAccessMode == "selected_students") CourseHubPalette.AuroraViolet else glass.textSecondary,
+                                    modifier = Modifier.clickable { editAccessMode = "selected_students" }
+                                )
+                            }
+                        }
+                    }
+                    if (editAccessMode == "selected_students") {
+                        item {
+                            GlassTextField(
+                                value = editStudentSearch,
+                                onValueChange = { editStudentSearch = it },
+                                label = "Filter students...",
+                                leadingIcon = Icons.Rounded.Search
+                            )
+                        }
+                        val candidates = state.students
+                            .filterNot { it.isStaffAccount() }
+                            .filter {
+                                editStudentSearch.isBlank() ||
+                                    it.fullName.contains(editStudentSearch, ignoreCase = true) ||
+                                    it.email.contains(editStudentSearch, ignoreCase = true)
+                            }
+                            .take(25)
+                        items(candidates, key = { "edit_doc_st_${it.id}" }) { st ->
+                            val picked = st.id in editAllowedStudents
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (picked) CourseHubPalette.AuroraViolet.copy(alpha = 0.16f) else glass.elevatedSurface.copy(alpha = 0.4f))
+                                    .clickable {
+                                        editAllowedStudents = if (picked) editAllowedStudents - st.id else editAllowedStudents + st.id
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(st.fullName.ifBlank { st.email }, fontSize = 12.sp, color = glass.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(st.email, fontSize = 10.5.sp, color = glass.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(
+                                    imageVector = if (picked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (picked) CourseHubPalette.AuroraViolet else glass.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = !state.isSaving && editDocTitle.isNotBlank() && editDocCourse != null,
+                    enabled = !state.isSaving && editDocTitle.isNotBlank() && editDocCourse != null &&
+                        (editAccessMode != "selected_students" || editAllowedStudents.isNotEmpty()),
                     onClick = {
                         viewModel.updateDocument(
                             docId = targetDoc.id,
                             title = editDocTitle,
                             category = editDocCategory,
                             courseId = editDocCourse?.id ?: targetDoc.courseId,
-                            allowDownload = editDocAllowDownload
+                            isHidden = editDocHidden,
+                            accessMode = editAccessMode,
+                            allowedStudentIds = editAllowedStudents.toList()
                         ) {
                             editingDocument = null
                         }
@@ -2711,12 +2999,10 @@ fun AdminCourseCurriculumScreen(
     var lectureSlideTitleInput by remember { mutableStateOf("") }
     var lectureSlidePdfUri by remember { mutableStateOf<Uri?>(null) }
     var lectureSlidePdfName by remember { mutableStateOf("") }
-    var lectureSlideAllowDownload by remember { mutableStateOf(true) }
 
     // Optional Chapter-Level PDF Sheet
     var pdfSheetModule by remember { mutableStateOf<CourseModuleDto?>(null) }
     var pdfTitleInput by remember { mutableStateOf("") }
-    var pdfAllowDownload by remember { mutableStateOf(true) }
     var pdfPickedUri by remember { mutableStateOf<Uri?>(null) }
     var pdfPickedName by remember { mutableStateOf("") }
 
@@ -2854,7 +3140,6 @@ fun AdminCourseCurriculumScreen(
                                 lectureSlideTitleInput = ""
                                 lectureSlidePdfUri = null
                                 lectureSlidePdfName = ""
-                                lectureSlideAllowDownload = true
                             },
                             modifier = Modifier.weight(1.25f)
                         )
@@ -2864,7 +3149,6 @@ fun AdminCourseCurriculumScreen(
                                 pdfTitleInput = ""
                                 pdfPickedUri = null
                                 pdfPickedName = ""
-                                pdfAllowDownload = true
                             },
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.weight(1f).height(50.dp)
@@ -3460,14 +3744,7 @@ fun AdminCourseCurriculumScreen(
                         label = "Slide / PDF Title",
                         placeholder = "Lecture 01 Notes PDF"
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Allow Offline In-App Cache", color = glass.textPrimary, style = MaterialTheme.typography.bodyMedium)
-                        LiquidDropletSwitch(checked = lectureSlideAllowDownload, onCheckedChange = { lectureSlideAllowDownload = it })
-                    }
+                    GlassBadge("Strict View-Only • In-App Watermarked Reader", CourseHubPalette.AuroraAmber)
                     OutlinedButton(
                         onClick = {
                             lecturePdfPicker.launch(
@@ -3519,7 +3796,6 @@ fun AdminCourseCurriculumScreen(
                                     slideTitle = resolvedSlideTitle,
                                     slidePdfUri = resolvedPdfUri,
                                     slidePdfName = lectureSlidePdfName,
-                                    slideAllowDownload = lectureSlideAllowDownload,
                                     chapterTitle = mod.title
                                 ) {
                                     lectureSheetModule = null
@@ -3544,7 +3820,6 @@ fun AdminCourseCurriculumScreen(
                                     existingDocumentId = resolvedExistingDocId,
                                     slidePdfUri = resolvedPdfUri,
                                     slidePdfName = lectureSlidePdfName,
-                                    slideAllowDownload = lectureSlideAllowDownload,
                                     chapterTitle = mod.title
                                 ) {
                                     lectureSheetModule = null
@@ -3573,7 +3848,6 @@ fun AdminCourseCurriculumScreen(
                                     slideTitle = resolvedSlideTitle,
                                     slidePdfUri = resolvedPdfUri,
                                     slidePdfName = lectureSlidePdfName,
-                                    slideAllowDownload = lectureSlideAllowDownload,
                                     chapterTitle = mod.title
                                 ) {
                                     lectureTitleInput = ""
@@ -3611,14 +3885,7 @@ fun AdminCourseCurriculumScreen(
             ) {
                 Text("Add Chapter PDF to ${mod.title}", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
                 GlassTextField(pdfTitleInput, { pdfTitleInput = it }, "Document Title (e.g. Practice Sheet)")
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Allow Offline In-App Cache", color = glass.textPrimary)
-                    LiquidDropletSwitch(checked = pdfAllowDownload, onCheckedChange = { pdfAllowDownload = it })
-                }
+                GlassBadge("Strict View-Only • In-App Watermarked Reader", CourseHubPalette.AuroraAmber)
                 OutlinedButton(
                     onClick = {
                         chapterPdfPicker.launch(
@@ -3650,8 +3917,7 @@ fun AdminCourseCurriculumScreen(
                             fileName = pdfPickedName.ifBlank { "sheet.pdf" },
                             courseId = courseId,
                             title = pdfTitleInput,
-                            category = mod.title,
-                            allowDownload = pdfAllowDownload
+                            category = mod.title
                         ) {
                             pdfSheetModule = null
                             pdfPickedUri = null

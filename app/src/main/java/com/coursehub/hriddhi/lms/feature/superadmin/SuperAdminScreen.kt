@@ -38,6 +38,8 @@ import javax.inject.Inject
 data class SuperAdminUiState(
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
+    val isResigning: Boolean = false,
+    val activeSuperAdminCount: Int = 1,
     val students: List<AdminStudentDto> = emptyList(),
     val auditLogs: List<AdminAuditLogDto> = emptyList(),
     val securityEvents: List<SecurityEventDto> = emptyList(),
@@ -69,6 +71,7 @@ class SuperAdminViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, error = null) }
             coroutineScope {
                 val usersDef = async { adminRepository.getStudents().getOrDefault(emptyList()) }
+                val rbacDef = async { adminRepository.getAdminRbac().getOrNull() }
                 val logsDef = async {
                     adminRepository.getAuditLogs(
                         q = auditQuery,
@@ -77,11 +80,19 @@ class SuperAdminViewModel @Inject constructor(
                     )
                 }
                 val users = usersDef.await()
+                val rbacSnap = rbacDef.await()
+                val computedSuperAdminCount = rbacSnap?.activeSuperAdminCount
+                    ?: users.count { u ->
+                        u.status.equals("active", ignoreCase = true) &&
+                            u.roles.any { it.equals("super_admin", ignoreCase = true) }
+                    }.coerceAtLeast(1)
+
                 logsDef.await()
                     .onSuccess { res ->
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
+                                activeSuperAdminCount = computedSuperAdminCount,
                                 students = users,
                                 auditLogs = res.logs,
                                 securityEvents = res.securityEvents
@@ -90,7 +101,14 @@ class SuperAdminViewModel @Inject constructor(
                         if (showToast) authRepository.emitToast("Audit & roles refreshed ✓")
                     }
                     .onFailure { e ->
-                        _uiState.update { it.copy(isLoading = false, students = users, error = e.message) }
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                activeSuperAdminCount = computedSuperAdminCount,
+                                students = users,
+                                error = e.message
+                            )
+                        }
                     }
             }
         }
@@ -124,6 +142,32 @@ class SuperAdminViewModel @Inject constructor(
                     session.value?.userId?.let { authRepository.refreshSessionProfile(it) }
                 }
                 .onFailure { e -> _uiState.update { it.copy(isSaving = false, error = e.message) } }
+        }
+    }
+
+    fun resignSuperAdminSelf(
+        confirmText: String,
+        reauthPassword: String,
+        onSteppedDown: () -> Unit
+    ) {
+        if (_uiState.value.activeSuperAdminCount <= 1) {
+            _uiState.update {
+                it.copy(error = "Cannot step down: You are the last remaining active Super Admin. Promote another Super Admin first.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResigning = true, error = null) }
+            adminRepository.resignSuperAdminSelf(confirmText, reauthPassword)
+                .onSuccess {
+                    _uiState.update { it.copy(isResigning = false, message = "Stepped down from Super Admin to Admin ✓") }
+                    authRepository.emitToast("Stepped down to standard Admin ✓")
+                    session.value?.userId?.let { runCatching { authRepository.refreshSessionProfile(it) } }
+                    onSteppedDown()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isResigning = false, error = e.message) }
+                }
         }
     }
 }
@@ -169,6 +213,9 @@ fun SuperAdminScreen(
     var selectedRole by remember { mutableStateOf("admin") }
     val rolesList = listOf("admin", "course_manager", "moderator", "support_staff", "super_admin")
     var pendingRevoke by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (userId, userName, role)
+    var showSelfResignDialog by remember { mutableStateOf(false) }
+    var resignConfirmInput by remember { mutableStateOf("") }
+    var resignPasswordInput by remember { mutableStateOf("") }
     var auditQuery by remember { mutableStateOf("") }
     var auditResultFilter by remember { mutableStateOf("all") }
 
@@ -413,6 +460,49 @@ fun SuperAdminScreen(
         }
 
         item {
+            val isLastSuperAdmin = state.activeSuperAdminCount <= 1
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Voluntary Super Admin Step-Down", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary, modifier = Modifier.weight(1f))
+                        GlassBadge(
+                            text = "${state.activeSuperAdminCount} Active",
+                            color = if (isLastSuperAdmin) CourseHubPalette.AuroraAmber else CourseHubPalette.AuroraLime
+                        )
+                    }
+                    Text(
+                        text = if (isLastSuperAdmin) {
+                            "Last-Super-Admin Safeguard Active: At least 1 active Super Admin must always exist. Promote another active Super Admin before stepping down."
+                        } else {
+                            "Other Super Admins can never remove you, but you may voluntarily resign from Super Admin on your own account. Your account will transition to standard Admin while ${state.activeSuperAdminCount - 1} other Super Admin(s) remain active."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isLastSuperAdmin) CourseHubPalette.AuroraAmber else glass.textSecondary
+                    )
+                    OutlinedButton(
+                        enabled = !isLastSuperAdmin && !state.isResigning,
+                        onClick = {
+                            resignConfirmInput = ""
+                            resignPasswordInput = ""
+                            showSelfResignDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Text(
+                            text = if (isLastSuperAdmin) "Locked • Last Remaining Super Admin" else "Step Down / Resign from Super Admin",
+                            color = if (isLastSuperAdmin) glass.textSecondary else CourseHubPalette.AuroraCoral,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
             LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Immutable Admin Audit Logs (${state.auditLogs.size})", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
@@ -471,6 +561,80 @@ fun SuperAdminScreen(
         item {
             LiquidBrandingFooter(compact = true)
         }
+    }
+
+    if (showSelfResignDialog) {
+        val canConfirm = state.activeSuperAdminCount > 1 &&
+            resignConfirmInput.trim().equals("STEP DOWN", ignoreCase = true) &&
+            resignPasswordInput.length >= 6 &&
+            !state.isResigning
+
+        AlertDialog(
+            onDismissRequest = { if (!state.isResigning) showSelfResignDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = CourseHubPalette.AuroraCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "Step Down from Super Admin?",
+                    color = glass.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Your account will voluntarily step down from Super Admin to standard Admin. ${state.activeSuperAdminCount - 1} other active Super Admin(s) will remain.",
+                        color = glass.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    GlassTextField(
+                        value = resignConfirmInput,
+                        onValueChange = { resignConfirmInput = it },
+                        label = "Type STEP DOWN to confirm"
+                    )
+                    GlassTextField(
+                        value = resignPasswordInput,
+                        onValueChange = { resignPasswordInput = it },
+                        label = "Verify your account password",
+                        isPassword = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = canConfirm,
+                    onClick = {
+                        viewModel.resignSuperAdminSelf(
+                            confirmText = resignConfirmInput,
+                            reauthPassword = resignPasswordInput
+                        ) {
+                            showSelfResignDialog = false
+                            onBack()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CourseHubPalette.AuroraCoral,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text(if (state.isResigning) "Stepping Down..." else "Confirm Step Down")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !state.isResigning,
+                    onClick = { showSelfResignDialog = false }
+                ) {
+                    Text("Cancel", color = glass.textSecondary)
+                }
+            },
+            containerColor = glass.baseBg
+        )
     }
 
     pendingRevoke?.let { (userId, userName, role) ->

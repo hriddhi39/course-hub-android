@@ -40,11 +40,6 @@ enum class GlassUiStyle(val wire: String, val label: String, val subtitle: Strin
         "Water Ripple UI",
         "Apple Liquid Glass + Realistic Water Physics"
     ),
-    OBSIDIAN_LIQUID_CLEAR(
-        "obsidian_clear",
-        "Obsidian Liquid Clear",
-        "WWDC Clear Refraction + Obsidian Graphite"
-    ),
     CLASSIC(
         "classic",
         "Classic Liquid Glass",
@@ -88,16 +83,16 @@ class UserPreferences @Inject constructor(
     }
 
     val state: Flow<AppPreferencesState> = context.dataStore.data.map { prefs ->
-        // Default to Water Ripple UI only when no saved theme preference exists;
-        // preserve any explicitly saved Classic or Obsidian preference untouched.
+        // Safely resolve any legacy removed theme wire (e.g. obsidian_clear) back to Dark Liquid Fluid.
         val savedStyle = prefs[Keys.UI_STYLE]
+        val resolvedStyleWire = GlassUiStyle.fromWire(savedStyle).wire
         AppPreferencesState(
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             privacyBlurEnabled = prefs[Keys.PRIVACY_BLUR] ?: false,
             accentTint = prefs[Keys.ACCENT_TINT] ?: GlassAccentTint.AURORA_AQUA.wire,
-            uiStyle = if (savedStyle.isNullOrBlank()) GlassUiStyle.DARK_LIQUID_FLUID.wire else savedStyle,
+            uiStyle = resolvedStyleWire,
             waterQuality = prefs[Keys.WATER_QUALITY] ?: "auto",
             pushMessagesEnabled = prefs[Keys.PUSH_MESSAGES] ?: true,
             pushAnnouncementsEnabled = prefs[Keys.PUSH_ANNOUNCEMENTS] ?: true,
@@ -106,7 +101,16 @@ class UserPreferences @Inject constructor(
     }
 
     suspend fun setDarkTheme(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.DARK_THEME] = enabled }
+        context.dataStore.edit {
+            it[Keys.DARK_THEME] = enabled
+            if (!enabled) {
+                // Dark-only glass themes ignore light mode; switch cleanly to Classic Light Glass
+                val current = GlassUiStyle.fromWire(it[Keys.UI_STYLE])
+                if (current != GlassUiStyle.CLASSIC) {
+                    it[Keys.UI_STYLE] = GlassUiStyle.CLASSIC.wire
+                }
+            }
+        }
     }
 
     suspend fun setReducedMotion(enabled: Boolean) {
@@ -129,7 +133,7 @@ class UserPreferences @Inject constructor(
         val resolved = GlassUiStyle.fromWire(styleWire)
         context.dataStore.edit {
             it[Keys.UI_STYLE] = resolved.wire
-            if (resolved == GlassUiStyle.DARK_LIQUID_FLUID || resolved == GlassUiStyle.EMERALD_AURORA) {
+            if (resolved != GlassUiStyle.CLASSIC) {
                 it[Keys.DARK_THEME] = true
             }
         }

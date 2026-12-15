@@ -74,6 +74,8 @@ data class CachedDocumentEntity(
     val fileType: String,
     val fileSizeBytes: Long,
     val allowDownload: Boolean,
+    val isHidden: Boolean = false,
+    val accessMode: String = "course_enrolled",
     val localFilePath: String?,
     val downloadProgress: Int,
     val createdAt: String
@@ -141,4 +143,12 @@ data class ChatDraftEntity(
     @PrimaryKey val conversationId: String,
     val draftText: String,
     val updatedAtMs: Long
+)
+
+@Entity(tableName = "cached_daily_study_logs")
+data class CachedDailyStudyLogEntity(
+    @PrimaryKey val studyDate: String, // yyyy-MM-dd (Asia/Dhaka UTC+6)
+    val watchedSeconds: Int,
+    val completedLessons: Int,
+    val updatedAt: String
 )

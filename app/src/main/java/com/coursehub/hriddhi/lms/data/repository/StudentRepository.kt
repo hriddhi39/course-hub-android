@@ -6,6 +6,11 @@ import com.coursehub.hriddhi.lms.core.network.ConnectivityMonitor
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
 import com.coursehub.hriddhi.lms.core.sync.OfflineSyncWorker
 import com.coursehub.hriddhi.lms.data.model.*
+import com.coursehub.hriddhi.lms.feature.notifications.CourseHubFirebaseMessagingService
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
@@ -38,10 +43,15 @@ class StudentRepository @Inject constructor(
     private val bookmarkDao: BookmarkDao,
     private val notificationDao: NotificationDao,
     private val pendingActionDao: PendingActionDao,
+    private val dailyStudyLogDao: DailyStudyLogDao,
     private val connectivity: ConnectivityMonitor,
     private val documentRepository: DocumentRepository,
     private val json: Json
 ) {
+    private val dhakaZone: ZoneId = ZoneId.of("Asia/Dhaka")
+    private val dateFormatter: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+
+    fun todayStudyDateString(): String = LocalDate.now(dhakaZone).format(dateFormatter)
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var realtimeSyncUserId: String? = null
     private var realtimeJob: Job? = null
@@ -61,7 +71,7 @@ class StudentRepository @Inject constructor(
         debounceSyncJob = syncScope.launch {
             if (delayMs > 0L) delay(delayMs)
             runCatching { refreshDashboardData(userId) }
-            runCatching { documentRepository.refreshDocuments() }
+            runCatching { documentRepository.refreshDocuments(userId = userId) }
             activeCourseId?.let { cid ->
                 runCatching { refreshCourseCurriculum(userId, cid) }
             }
@@ -113,6 +123,10 @@ class StudentRepository @Inject constructor(
     fun observeUnreadNotificationCount(): Flow<Int> = notificationDao.observeUnreadCount()
     fun observeAnnouncements(): Flow<List<CachedAnnouncementEntity>> = notificationDao.observeAnnouncements()
     fun observePendingSyncCount(): Flow<Int> = pendingActionDao.observePendingCount()
+    fun observeWeeklyStudyLogs(): Flow<List<CachedDailyStudyLogEntity>> {
+        val sinceDate = LocalDate.now(dhakaZone).minusDays(6).format(dateFormatter)
+        return dailyStudyLogDao.observeLogsSince(sinceDate)
+    }
 
     suspend fun refreshDashboardData(userId: String): Result<Unit> = runCatching {
         coroutineScope {
@@ -151,20 +165,49 @@ class StudentRepository @Inject constructor(
                         }.decodeList<NotificationDto>()
                 }.getOrDefault(emptyList())
             }
+            val studyLogsDef = async {
+                val sinceDate = LocalDate.now(dhakaZone).minusDays(6).format(dateFormatter)
+                runCatching {
+                    supabase.postgrest["daily_study_logs"]
+                        .select {
+                            filter {
+                                eq("user_id", userId)
+                                gte("study_date", sinceDate)
+                            }
+                            order("study_date", Order.ASCENDING)
+                        }.decodeList<DailyStudyLogDto>()
+                }.getOrNull()
+            }
+            val bookmarksDef = async {
+                runCatching {
+                    supabase.postgrest["bookmarks"]
+                        .select {
+                            filter { eq("user_id", userId) }
+                            order("created_at", Order.DESCENDING)
+                        }.decodeList<BookmarkDto>()
+                }.getOrNull()
+            }
 
             val courses = coursesDef.await()
             val enrollments = enrollmentsDef.await()
             val progressList = progressDef.await()
             val announcements = announcementsDef.await()
             val notifications = notificationsDef.await()
+            val studyLogs = studyLogsDef.await()
+            val remoteBookmarks = bookmarksDef.await()
 
         val enrollmentMap = enrollments.associateBy { it.courseId }
         val progressMap = progressList.associateBy { it.courseId }
         val now = System.currentTimeMillis()
+        val nowInstant = Instant.now()
 
         val entities = courses.map { c ->
             val enroll = enrollmentMap[c.id]
-            val status = enroll?.status ?: "none"
+            val rawStatus = enroll?.status ?: "none"
+            val isExpired = enroll?.expiresAt?.takeIf { it.isNotBlank() }?.let { exp ->
+                runCatching { Instant.parse(exp).isBefore(nowInstant) }.getOrDefault(false)
+            } ?: false
+            val status = if (rawStatus == "active" && isExpired) "expired" else rawStatus
             val prog = progressMap[c.id]
             CachedCourseEntity(
                 id = c.id,
@@ -194,14 +237,74 @@ class StudentRepository @Inject constructor(
             )
         }
         courseDao.replaceAllCourses(entities)
+
+        // Sync remote bookmarks table cleanly (with lesson/course title resolution)
         if (entities.isEmpty()) {
             bookmarkDao.clearBookmarks()
         } else {
             bookmarkDao.deleteBookmarksForRemovedCourses(entities.map { it.id })
+            if (remoteBookmarks != null) {
+                val courseTitleMap = entities.associate { it.id to it.title }
+                val lessonIds = remoteBookmarks.map { it.lessonId }.distinct()
+                val lessonTitleMap = if (lessonIds.isNotEmpty()) {
+                    runCatching {
+                        supabase.postgrest["lessons"]
+                            .select {
+                                filter { isIn("id", lessonIds) }
+                            }.decodeList<LessonDto>()
+                            .associate { it.id to it.title }
+                    }.getOrDefault(emptyMap())
+                } else emptyMap()
+
+                bookmarkDao.clearBookmarks()
+                remoteBookmarks.forEach { bm ->
+                    val createdMs = runCatching { Instant.parse(bm.createdAt).toEpochMilli() }.getOrDefault(now)
+                    bookmarkDao.upsertBookmark(
+                        CachedBookmarkEntity(
+                            lessonId = bm.lessonId,
+                            courseId = bm.courseId,
+                            courseTitle = courseTitleMap[bm.courseId] ?: "Course",
+                            lessonTitle = lessonTitleMap[bm.lessonId] ?: "Bookmarked Lesson",
+                            createdAtMs = createdMs
+                        )
+                    )
+                }
+            }
+        }
+
+        // Sync real daily_study_logs (date-wise Asia/Dhaka)
+        if (studyLogs != null) {
+            dailyStudyLogDao.replaceAllLogs(
+                studyLogs.filter { it.studyDate.isNotBlank() }.map { log ->
+                    CachedDailyStudyLogEntity(
+                        studyDate = log.studyDate,
+                        watchedSeconds = log.watchedSeconds.coerceAtLeast(0),
+                        completedLessons = log.completedLessons.coerceAtLeast(0),
+                        updatedAt = log.updatedAt
+                    )
+                }
+            )
+        }
+
+        // Filter announcements: only active, non-expired, and scoped to "all" or student's accessible courses
+        val accessibleCourseIds = entities
+            .filter { it.isEnrolled || (it.isFree && it.publicationStatus == "published") }
+            .map { it.id }
+            .toSet()
+
+        val visibleAnnouncements = announcements.filter { ann ->
+            val statusActive = ann.status.equals("active", ignoreCase = true) || ann.status.isBlank()
+            val notExpired = ann.expiresAt.isNullOrBlank() || runCatching {
+                Instant.parse(ann.expiresAt).isAfter(nowInstant)
+            }.getOrDefault(true)
+            val scopeMatches = ann.targetScope.equals("all", ignoreCase = true) ||
+                ann.courseId == null ||
+                ann.courseId in accessibleCourseIds
+            statusActive && notExpired && scopeMatches
         }
 
             notificationDao.replaceAllAnnouncements(
-                announcements.map {
+                visibleAnnouncements.map {
                     CachedAnnouncementEntity(
                         id = it.id,
                         title = it.title,
@@ -316,7 +419,7 @@ class StudentRepository @Inject constructor(
         if (currentlyBookmarked) {
             bookmarkDao.removeBookmark(lessonId)
             runCatching {
-                supabase.postgrest["lesson_bookmarks"].delete {
+                supabase.postgrest["bookmarks"].delete {
                     filter {
                         eq("user_id", userId)
                         eq("lesson_id", lessonId)
@@ -334,7 +437,7 @@ class StudentRepository @Inject constructor(
                 )
             )
             runCatching {
-                supabase.postgrest["lesson_bookmarks"].insert(
+                supabase.postgrest["bookmarks"].insert(
                     mapOf("user_id" to userId, "course_id" to courseId, "lesson_id" to lessonId)
                 )
             }
@@ -342,16 +445,50 @@ class StudentRepository @Inject constructor(
     }
 
     suspend fun syncLessonProgress(
+        userId: String?,
         courseId: String,
         lessonId: String,
         positionSeconds: Int,
-        isCompleted: Boolean
+        isCompleted: Boolean,
+        watchedDeltaSeconds: Int = 0,
+        explicitCompletionToggle: Boolean = false
     ) {
         courseDao.updateLessonProgressLocal(lessonId, positionSeconds, isCompleted)
-        val req = ProgressRequest(courseId, lessonId, positionSeconds, isCompleted)
+
+        // Optimistically update today's Asia/Dhaka daily_study_logs entry for instant dashboard chart reflection
+        val clampedDelta = watchedDeltaSeconds.coerceIn(0, 120)
+        if (clampedDelta > 0 || (explicitCompletionToggle && isCompleted)) {
+            val today = todayStudyDateString()
+            val existing = dailyStudyLogDao.getByDate(today)
+            val nextWatched = (existing?.watchedSeconds ?: 0) + clampedDelta
+            val nextCompleted = (existing?.completedLessons ?: 0) +
+                if (explicitCompletionToggle && isCompleted) 1 else 0
+            dailyStudyLogDao.upsertLog(
+                CachedDailyStudyLogEntity(
+                    studyDate = today,
+                    watchedSeconds = nextWatched,
+                    completedLessons = nextCompleted,
+                    updatedAt = Instant.now().toString()
+                )
+            )
+        }
+
+        val req = ProgressRequest(
+            courseId = courseId,
+            lessonId = lessonId,
+            lastPositionSeconds = positionSeconds,
+            isCompleted = isCompleted,
+            watchedDeltaSeconds = clampedDelta,
+            explicitCompletionToggle = explicitCompletionToggle
+        )
         if (connectivity.isOnline.value) {
             val result = runCatching { api.syncLessonProgress(req) }
-            if (result.isSuccess) return
+            if (result.isSuccess) {
+                if (explicitCompletionToggle && !userId.isNullOrBlank()) {
+                    syncScope.launch { runCatching { refreshDashboardData(userId) } }
+                }
+                return
+            }
         }
         pendingActionDao.enqueue(
             PendingActionEntity(
@@ -395,6 +532,30 @@ class StudentRepository @Inject constructor(
             Unit
         }
 
+    suspend fun refreshNotificationsOnly(userId: String) {
+        if (userId.isBlank()) return
+        runCatching {
+            val notifications = supabase.postgrest["notifications"]
+                .select {
+                    filter { eq("user_id", userId) }
+                    order("created_at", Order.DESCENDING)
+                }.decodeList<NotificationDto>()
+            notificationDao.replaceAllNotifications(
+                notifications.map {
+                    CachedNotificationEntity(
+                        id = it.id,
+                        type = it.type,
+                        title = it.title,
+                        message = it.message,
+                        linkUrl = it.linkUrl,
+                        isRead = it.isRead,
+                        createdAt = it.createdAt
+                    )
+                }
+            )
+        }
+    }
+
     suspend fun markNotificationRead(id: String) {
         notificationDao.markReadLocal(id)
         runCatching {
@@ -402,6 +563,69 @@ class StudentRepository @Inject constructor(
                 set("is_read", true)
             }) {
                 filter { eq("id", id) }
+            }
+        }
+    }
+
+    suspend fun markAllNotificationsRead(userId: String) {
+        notificationDao.markAllReadLocal()
+        CourseHubFirebaseMessagingService.clearAllNotifications(context)
+        if (userId.isBlank()) return
+        runCatching {
+            supabase.postgrest["notifications"].update({
+                set("is_read", true)
+            }) {
+                filter {
+                    eq("user_id", userId)
+                    eq("is_read", false)
+                }
+            }
+        }
+    }
+
+    /**
+     * Cross-platform Notification Auto-Read when viewing a conversation in Chat/Inbox:
+     * 1. Marks matching notifications read locally in Room DB.
+     * 2. Clears Android status-bar push notifications for this conversation.
+     * 3. Syncs is_read = true directly to Supabase notifications table (triggers realtime sync across Web & Android).
+     */
+    suspend fun markConversationNotificationsRead(
+        userId: String,
+        conversationId: String,
+        isStudentSingleInbox: Boolean
+    ) {
+        if (userId.isBlank()) return
+        notificationDao.markConversationNotificationsReadLocal(conversationId)
+        if (isStudentSingleInbox) {
+            notificationDao.markAllChatNotificationsReadLocal()
+        }
+        CourseHubFirebaseMessagingService.clearConversationNotifications(context, conversationId)
+        if (isStudentSingleInbox) {
+            CourseHubFirebaseMessagingService.clearConversationNotifications(context, null)
+        }
+
+        runCatching {
+            val unread = supabase.postgrest["notifications"]
+                .select {
+                    filter {
+                        eq("user_id", userId)
+                        eq("is_read", false)
+                    }
+                }.decodeList<NotificationDto>()
+
+            val matchingIds = unread.filter { n ->
+                val link = n.linkUrl.orEmpty()
+                val t = n.type.lowercase()
+                link.contains(conversationId, ignoreCase = true) ||
+                    (isStudentSingleInbox && (t.contains("message") || t.contains("reply") || t.contains("chat") || link.contains("/chat") || link.contains("/messages")))
+            }.map { it.id }
+
+            if (matchingIds.isNotEmpty()) {
+                supabase.postgrest["notifications"].update({
+                    set("is_read", true)
+                }) {
+                    filter { isIn("id", matchingIds) }
+                }
             }
         }
     }

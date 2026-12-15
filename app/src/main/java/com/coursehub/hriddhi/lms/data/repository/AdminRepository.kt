@@ -20,6 +20,8 @@ import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -82,6 +84,7 @@ class AdminRepository @Inject constructor(
                     status = p.status,
                     mustChangePassword = p.mustChangePassword,
                     suspendedReason = p.suspendedReason,
+                    lastLoginAt = p.lastLoginAt,
                     createdAt = p.createdAt,
                     roles = roleMap[p.id]?.ifEmpty { listOf("student") } ?: listOf("student"),
                     activeCoursesCount = activeCountMap[p.id] ?: 0
@@ -533,8 +536,7 @@ class AdminRepository @Inject constructor(
         fileName: String,
         courseId: String,
         title: String,
-        category: String,
-        allowDownload: Boolean
+        category: String
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
@@ -565,7 +567,7 @@ class AdminRepository @Inject constructor(
                     put("file_type", ext)
                     put("storage_path", storagePath)
                     put("file_size_bytes", bytes.size.toLong())
-                    put("allow_download", allowDownload)
+                    put("allow_download", false)
                 }
             )
             docId
@@ -732,12 +734,27 @@ class AdminRepository @Inject constructor(
     }
 
     suspend fun getDocuments(): Result<List<DocumentDto>> = runCatching {
-        runCatching {
-            supabase.postgrest["documents"]
-                .select { order("created_at", Order.DESCENDING) }
-                .decodeList<DocumentDto>()
-        }.getOrElse {
-            api.getAdminDocuments().documents
+        val apiDocs = runCatching { api.getAdminDocuments().documents }.getOrNull()
+        if (apiDocs != null) return@runCatching apiDocs
+
+        coroutineScope {
+            val docsDef = async {
+                supabase.postgrest["documents"]
+                    .select { order("created_at", Order.DESCENDING) }
+                    .decodeList<DocumentDto>()
+            }
+            val accessDef = async {
+                runCatching {
+                    supabase.postgrest["document_student_access"]
+                        .select()
+                        .decodeList<DocumentStudentAccessDto>()
+                }.getOrDefault(emptyList())
+            }
+            val docs = docsDef.await()
+            val accessMap = accessDef.await().groupBy({ it.documentId }, { it.userId })
+            docs.map { d ->
+                d.copy(allowedStudentIds = accessMap[d.id] ?: d.allowedStudentIds)
+            }
         }
     }
 
@@ -747,7 +764,9 @@ class AdminRepository @Inject constructor(
         courseId: String,
         title: String,
         category: String,
-        allowDownload: Boolean
+        isHidden: Boolean = false,
+        accessMode: String = "course_enrolled",
+        allowedStudentIds: List<String> = emptyList()
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
@@ -767,22 +786,36 @@ class AdminRepository @Inject constructor(
                 .take(48)
                 .ifBlank { "document" }
             val storagePath = "courses/$courseId/${System.currentTimeMillis()}_${safeBase}.$ext"
+            val resolvedAccessMode = if (accessMode == "selected_students") "selected_students" else "course_enrolled"
+            val cleanStudentIds = allowedStudentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            val newDocId = UUID.randomUUID().toString()
 
-            // Upload directly to Supabase Storage (bypasses Vercel 4.5MB HTTP 413 payload limit)
             val directResult = runCatching {
                 val bucket = supabase.storage.from("course-documents")
                 bucket.upload(storagePath, bytes) { upsert = true }
                 supabase.postgrest["documents"].insert(
                     buildJsonObject {
+                        put("id", newDocId)
                         put("course_id", courseId)
                         put("title", title.trim())
                         put("category", category.trim().ifBlank { "Lecture Notes" })
                         put("file_type", ext)
                         put("storage_path", storagePath)
                         put("file_size_bytes", bytes.size.toLong())
-                        put("allow_download", allowDownload)
+                        put("allow_download", false)
+                        put("is_hidden", isHidden)
+                        put("access_mode", resolvedAccessMode)
                     }
                 )
+                if (resolvedAccessMode == "selected_students" && cleanStudentIds.isNotEmpty()) {
+                    val accessRows = cleanStudentIds.map { sid ->
+                        buildJsonObject {
+                            put("document_id", newDocId)
+                            put("user_id", sid)
+                        }
+                    }
+                    supabase.postgrest["document_student_access"].upsert(accessRows)
+                }
             }
 
             if (directResult.isFailure) {
@@ -797,7 +830,10 @@ class AdminRepository @Inject constructor(
                         courseId = courseId.toRequestBody("text/plain".toMediaTypeOrNull()),
                         title = title.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
                         category = category.trim().toRequestBody("text/plain".toMediaTypeOrNull()),
-                        allowDownload = allowDownload.toString().toRequestBody("text/plain".toMediaTypeOrNull())
+                        allowDownload = "false".toRequestBody("text/plain".toMediaTypeOrNull()),
+                        isHidden = isHidden.toString().toRequestBody("text/plain".toMediaTypeOrNull()),
+                        accessMode = resolvedAccessMode.toRequestBody("text/plain".toMediaTypeOrNull()),
+                        allowedStudentIds = Json.encodeToString(cleanStudentIds).toRequestBody("text/plain".toMediaTypeOrNull())
                     )
                 } else {
                     throw directResult.exceptionOrNull()
@@ -813,34 +849,80 @@ class AdminRepository @Inject constructor(
         title: String,
         category: String,
         courseId: String,
-        allowDownload: Boolean
+        isHidden: Boolean = false,
+        accessMode: String = "course_enrolled",
+        allowedStudentIds: List<String> = emptyList()
     ): Result<Unit> = runCatching {
         val cleanTitle = title.trim()
         val cleanCategory = category.trim().ifBlank { "Lecture Notes" }
-        val directOk = runCatching {
-            val updated = supabase.postgrest["documents"].update({
-                set("title", cleanTitle)
-                set("category", cleanCategory)
-                set("course_id", courseId)
-                set("allow_download", allowDownload)
-            }) {
-                select()
-                filter { eq("id", docId) }
-            }.decodeList<DocumentDto>()
-            updated.isNotEmpty()
-        }.getOrDefault(false)
-        if (!directOk) {
+        val resolvedMode = if (accessMode == "selected_students") "selected_students" else "course_enrolled"
+        val cleanStudentIds = allowedStudentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
+        val apiOk = runCatching {
             api.updateAdminDocument(
                 UpdateDocumentRequest(
                     id = docId,
                     title = cleanTitle,
                     category = cleanCategory,
                     courseId = courseId,
-                    allowDownload = allowDownload
+                    allowDownload = false,
+                    isHidden = isHidden,
+                    accessMode = resolvedMode,
+                    allowedStudentIds = cleanStudentIds
                 )
             )
+        }.isSuccess
+
+        if (!apiOk) {
+            supabase.postgrest["documents"].update({
+                set("title", cleanTitle)
+                set("category", cleanCategory)
+                set("course_id", courseId)
+                set("allow_download", false)
+                set("is_hidden", isHidden)
+                set("access_mode", resolvedMode)
+            }) {
+                filter { eq("id", docId) }
+            }
+            runCatching {
+                supabase.postgrest["document_student_access"].delete {
+                    filter { eq("document_id", docId) }
+                }
+                if (resolvedMode == "selected_students" && cleanStudentIds.isNotEmpty()) {
+                    val rows = cleanStudentIds.map { sid ->
+                        buildJsonObject {
+                            put("document_id", docId)
+                            put("user_id", sid)
+                        }
+                    }
+                    supabase.postgrest["document_student_access"].insert(rows)
+                }
+            }
         }
         Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Could not update document."), e)
+    }
+
+    suspend fun toggleDocumentVisibility(docId: String, isHidden: Boolean): Result<Unit> = runCatching {
+        val apiOk = runCatching {
+            api.updateAdminDocument(
+                UpdateDocumentRequest(
+                    id = docId,
+                    isHidden = isHidden
+                )
+            )
+        }.isSuccess
+        if (!apiOk) {
+            supabase.postgrest["documents"].update({
+                set("is_hidden", isHidden)
+            }) {
+                filter { eq("id", docId) }
+            }
+        }
+        Unit
+    }.recoverCatching { e ->
+        throw IllegalStateException(e.toReadableApiMessage("Could not change document visibility."), e)
     }
 
     suspend fun deleteDocument(docId: String): Result<Unit> = runCatching {
@@ -1015,6 +1097,23 @@ class AdminRepository @Inject constructor(
                 )
             )
             Unit
+        }
+
+    suspend fun resignSuperAdminSelf(confirmText: String, reauthPassword: String): Result<Unit> =
+        runCatching {
+            api.performAdminRbacAction(
+                AdminRbacActionRequest(
+                    action = "resign_super_admin_self",
+                    confirmText = confirmText.trim(),
+                    reauthPassword = reauthPassword
+                )
+            )
+            Unit
+        }.recoverCatching { e ->
+            throw IllegalStateException(
+                e.toReadableApiMessage("Could not complete voluntary Super Admin resignation."),
+                e
+            )
         }
 
     // --- Live Staff Activity & Presence ---

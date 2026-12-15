@@ -31,6 +31,7 @@ import com.coursehub.hriddhi.lms.data.model.MessageReceiptDto
 import com.coursehub.hriddhi.lms.core.designsystem.*
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.ChatRepository
+import com.coursehub.hriddhi.lms.data.repository.StudentRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -40,7 +41,8 @@ import javax.inject.Inject
 @HiltViewModel
 class ChatViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val chatRepository: ChatRepository
+    private val chatRepository: ChatRepository,
+    private val studentRepository: StudentRepository
 ) : ViewModel() {
 
     val session = authRepository.sessionState
@@ -82,6 +84,15 @@ class ChatViewModel @Inject constructor(
             _conversationId.value = convId
             _draft.value = chatRepository.getDraft(convId)
             chatRepository.subscribeToConversation(convId)
+            // Auto-read matching chat notifications & clear Android status-bar push alerts immediately
+            launch {
+                chatRepository.clearUnreadCounterForViewer(convId, isAdminViewer = s.isAdmin)
+                studentRepository.markConversationNotificationsRead(
+                    userId = s.userId,
+                    conversationId = convId,
+                    isStudentSingleInbox = !s.isAdmin
+                )
+            }
             chatRepository.loadMessagesPage(convId)
                 .onSuccess { _hasMoreOlder.value = it }
                 .onFailure { _error.value = it.message }
@@ -165,7 +176,8 @@ class ChatViewModel @Inject constructor(
 
     fun acknowledgeIncomingMessages(list: List<CachedMessageEntity>) {
         val convId = _conversationId.value ?: return
-        val myId = session.value?.userId ?: return
+        val s = session.value ?: return
+        val myId = s.userId
         val newIncoming = list
             .filter { it.senderId != myId && !it.id.startsWith("local_") && it.id !in ackedIds }
             .map { it.id }
@@ -173,6 +185,12 @@ class ChatViewModel @Inject constructor(
         ackedIds.addAll(newIncoming)
         viewModelScope.launch {
             chatRepository.acknowledgeMessagesSeen(convId, newIncoming)
+            chatRepository.clearUnreadCounterForViewer(convId, isAdminViewer = s.isAdmin)
+            studentRepository.markConversationNotificationsRead(
+                userId = myId,
+                conversationId = convId,
+                isStudentSingleInbox = !s.isAdmin
+            )
         }
     }
 
@@ -379,13 +397,14 @@ fun DirectChatScreen(
                             Text(
                                 text = when (msg.deliveryState) {
                                     "SENDING" -> "Sending..."
+                                    "QUEUED" -> "Queued • Sends when online"
                                     "FAILED" -> "Failed • Tap to retry"
                                     else -> "Sent ✓"
                                 },
                                 fontSize = 10.sp,
                                 color = when (msg.deliveryState) {
                                     "FAILED" -> CourseHubPalette.AuroraCoral
-                                    "SENDING" -> CourseHubPalette.AuroraAmber
+                                    "SENDING", "QUEUED" -> CourseHubPalette.AuroraAmber
                                     else -> glass.textSecondary
                                 },
                                 modifier = if (msg.deliveryState == "FAILED") {

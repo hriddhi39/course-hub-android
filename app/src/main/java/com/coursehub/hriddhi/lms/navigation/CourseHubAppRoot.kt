@@ -2,10 +2,8 @@ package com.coursehub.hriddhi.lms.navigation
 
 import android.net.Uri
 import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
 import kotlin.math.absoluteValue
@@ -198,7 +196,8 @@ fun CourseHubAppRoot(
     LaunchedEffect(session?.userId, isAppInForeground) {
         val uid = session?.userId ?: return@LaunchedEffect
         if (isAppInForeground) {
-            rootViewModel.onAppForegrounded(isInitialLogin = true)
+            // Never overwrite last_login_at on app resume; genuine logins are recorded in AuthRepository.signIn()
+            rootViewModel.onAppForegrounded(isInitialLogin = false)
             while (isActive && isAppInForeground) {
                 delay(35_000L)
                 rootViewModel.sendPresenceHeartbeat()
@@ -465,15 +464,36 @@ fun CourseHubAppRoot(
                                         onBack = { navController.popBackStack() },
                                         onNotificationClick = { notif ->
                                             val link = notif.linkUrl.orEmpty()
+                                            val notifType = notif.type.lowercase()
                                             val convMatch = Regex("conversationId=([a-zA-Z0-9-]+)").find(link)?.groupValues?.getOrNull(1)
-                                            if (convMatch != null) {
-                                                navController.popBackStack()
-                                                navController.navigate("conversation/$convMatch/${Uri.encode(notif.title)}")
-                                            } else if (activeSession.canAccessInbox) {
-                                                requestedAdminTab = "Inbox"
-                                                jumpToTab(3)
-                                            } else {
-                                                jumpToTab(3)
+                                            val courseMatch = Regex("(?:courseId=|/courses/|/learn/)([a-zA-Z0-9-]+)").find(link)?.groupValues?.getOrNull(1)
+                                            when {
+                                                convMatch != null -> {
+                                                    navController.popBackStack()
+                                                    navController.navigate("conversation/$convMatch/${Uri.encode(notif.title)}")
+                                                }
+                                                courseMatch != null -> {
+                                                    navController.popBackStack()
+                                                    openStudentCourse(courseMatch, null)
+                                                }
+                                                notifType.contains("document") || link.contains("/documents", ignoreCase = true) -> {
+                                                    jumpToTab(2)
+                                                }
+                                                notifType.contains("message") || notifType.contains("reply") || notifType.contains("chat") || link.contains("/chat", ignoreCase = true) || link.contains("/messages", ignoreCase = true) -> {
+                                                    if (activeSession.canAccessInbox) {
+                                                        requestedAdminTab = "Inbox"
+                                                        jumpToTab(3)
+                                                    } else {
+                                                        jumpToTab(3)
+                                                    }
+                                                }
+                                                notifType.contains("enrollment") -> {
+                                                    navController.popBackStack()
+                                                    navController.navigate(Routes.MY_COURSES)
+                                                }
+                                                else -> {
+                                                    jumpToTab(0)
+                                                }
                                             }
                                         }
                                     )

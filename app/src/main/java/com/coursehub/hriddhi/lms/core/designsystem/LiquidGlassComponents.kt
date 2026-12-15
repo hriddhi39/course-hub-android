@@ -1,5 +1,10 @@
 package com.coursehub.hriddhi.lms.core.designsystem
 
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.coursehub.hriddhi.lms.R
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -120,44 +125,6 @@ private fun AmbientLiquidAuraLayer() {
                 val p = pulseState.value
                 val w = size.width
                 val h = size.height
-
-                if (uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR) {
-                    // Subtle Obsidian architectural grid lines (WWDC Liquid Clear + Obsidian Dark Glass)
-                    val gridStep = 44.dp.toPx()
-                    val gridColor = Color.White.copy(alpha = 0.032f)
-                    var gx = gridStep
-                    while (gx < w) {
-                        drawLine(gridColor, Offset(gx, 0f), Offset(gx, h), strokeWidth = 1f)
-                        gx += gridStep
-                    }
-                    var gy = gridStep
-                    while (gy < h) {
-                        drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
-                        gy += gridStep
-                    }
-                    // Soft silver-clear caustic light pools drifting behind matte obsidian glass
-                    val causticA = Offset(w * (0.18f + 0.30f * t), h * (0.12f + 0.10f * (1f - t)))
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.10f), glass.accentPrimary.copy(alpha = 0.11f), Color.Transparent),
-                            center = causticA,
-                            radius = w * 0.85f * p
-                        ),
-                        center = causticA,
-                        radius = w * 0.85f * p
-                    )
-                    val causticB = Offset(w * (0.86f - 0.28f * t), h * (0.62f + 0.12f * t))
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(glass.accentPrimary.copy(alpha = 0.13f), Color.White.copy(alpha = 0.06f), Color.Transparent),
-                            center = causticB,
-                            radius = w * 0.78f * (2f - p)
-                        ),
-                        center = causticB,
-                        radius = w * 0.78f * (2f - p)
-                    )
-                    return@drawBehind
-                }
 
                 val topCenter = Offset(w * (0.10f + 0.24f * t), h * (0.08f + 0.14f * (1f - t)))
                 drawCircle(
@@ -501,7 +468,6 @@ fun LiquidGlassCard(
 ) {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
-    val isObsidianClear = uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val isDarkLiquidFluid = uiStyle == GlassUiStyle.DARK_LIQUID_FLUID
     val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
@@ -526,7 +492,7 @@ fun LiquidGlassCard(
         label = "cardPressHighlight"
     )
 
-    val borderBrush = remember(glass, isObsidianClear, isWaterRipple, isDarkLiquidFluid, isEmeraldAurora) {
+    val borderBrush = remember(glass, isWaterRipple, isDarkLiquidFluid, isEmeraldAurora) {
         when {
             isEmeraldAurora -> Brush.linearGradient(
                 colors = listOf(
@@ -551,14 +517,6 @@ fun LiquidGlassCard(
                     Color.White.copy(alpha = 0.14f),
                     glass.accentSecondary.copy(alpha = 0.34f),
                     Color.White.copy(alpha = 0.46f)
-                )
-            )
-            isObsidianClear -> Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.52f),
-                    Color.White.copy(alpha = 0.14f),
-                    glass.accentPrimary.copy(alpha = 0.22f),
-                    Color.White.copy(alpha = 0.28f)
                 )
             )
             else -> Brush.linearGradient(
@@ -597,19 +555,6 @@ fun LiquidGlassCard(
                     colors = listOf(glass.topGloss, Color.Transparent),
                     startY = 0f,
                     endY = size.height * 0.44f
-                )
-                val obsidianRimGloss = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.03f), Color.Transparent),
-                    startY = 0f,
-                    endY = size.height * 0.38f
-                )
-                val obsidianBottomCaustic = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = 0.18f),
-                        glass.accentPrimary.copy(alpha = 0.22f),
-                        Color.Transparent
-                    )
                 )
                 val waterTopSpecular = Brush.verticalGradient(
                     colors = listOf(
@@ -759,19 +704,6 @@ fun LiquidGlassCard(
                                 )
                             }
                         }
-                        isObsidianClear -> {
-                            drawRoundRect(
-                                brush = obsidianRimGloss,
-                                size = Size(size.width, size.height * 0.38f),
-                                cornerRadius = CornerRadius(r, r)
-                            )
-                            drawLine(
-                                brush = obsidianBottomCaustic,
-                                start = Offset(r, size.height - 1.5f),
-                                end = Offset((size.width - r).coerceAtLeast(r), size.height - 1.5f),
-                                strokeWidth = 2.2f
-                            )
-                        }
                         else -> {
                             drawRoundRect(
                                 brush = glossBrush,
@@ -836,7 +768,6 @@ fun LiquidDropletSwitch(
 ) {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
-    val isObsidianClear = uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
     val reducedMotion = LocalReducedMotion.current
@@ -855,7 +786,6 @@ fun LiquidDropletSwitch(
         targetValue = when {
             isEmeraldAurora -> if (checked) CourseHubPalette.EmeraldTopLeft.copy(alpha = 0.88f) else CourseHubPalette.EmeraldCardCenter.copy(alpha = 0.85f)
             isWaterRipple -> if (checked) glass.accentPrimary.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.11f)
-            isObsidianClear -> if (checked) glass.accentPrimary.copy(alpha = 0.30f) else Color(0xCC090B0E)
             checked -> glass.accentPrimary.copy(alpha = if (glass.isDark) 0.42f else 0.34f)
             else -> if (glass.isDark) Color.White.copy(alpha = 0.12f) else Color(0x260F172A)
         },
@@ -1020,7 +950,7 @@ fun AnimatedRefreshButton(
 
 /**
  * Apple-inspired circular Liquid Glass icon capsule in Water Ripple UI mode.
- * Preserves standard IconButton styling in Classic and Obsidian themes.
+ * Preserves standard IconButton styling in Classic and other themes.
  */
 @Composable
 fun LiquidGlassIconButton(
@@ -1401,7 +1331,6 @@ fun PrismaticPillButton(
 ) {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
-    val isObsidianClear = uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
     val reducedMotion = LocalReducedMotion.current
@@ -1414,7 +1343,7 @@ fun PrismaticPillButton(
         label = "pillScale"
     )
 
-    val gradient = remember(glass, isObsidianClear, isWaterRipple, isEmeraldAurora) {
+    val gradient = remember(glass, isWaterRipple, isEmeraldAurora) {
         when {
             isEmeraldAurora -> Brush.horizontalGradient(
                 listOf(
@@ -1428,13 +1357,6 @@ fun PrismaticPillButton(
                     glass.accentPrimary.copy(alpha = 0.38f),
                     CourseHubPalette.WaterElectricBlue.copy(alpha = 0.30f),
                     glass.accentSecondary.copy(alpha = 0.28f)
-                )
-            )
-            isObsidianClear -> Brush.linearGradient(
-                listOf(
-                    Color(0xFF232933),
-                    glass.accentPrimary.copy(alpha = 0.58f),
-                    Color(0xFF1A2029)
                 )
             )
             else -> Brush.horizontalGradient(
@@ -1838,6 +1760,40 @@ fun AnimatedStatNumber(
     )
 }
 
+/**
+ * Official Course Hub CH Glass Book logo mark (transparent PNG asset).
+ */
+@Composable
+fun CourseHubLogoMark(
+    size: Dp = 44.dp,
+    modifier: Modifier = Modifier
+) {
+    Image(
+        painter = painterResource(id = R.drawable.coursehub_logo_mark),
+        contentDescription = "Course Hub Logo",
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(size)
+    )
+}
+
+/**
+ * Official full Course Hub brand lockup (auto-switches white text on dark themes vs black text on light theme).
+ */
+@Composable
+fun CourseHubBrandLockup(
+    height: Dp = 112.dp,
+    modifier: Modifier = Modifier
+) {
+    val glass = LocalGlassColors.current
+    val logoRes = if (glass.isDark) R.drawable.coursehub_logo_dark else R.drawable.coursehub_logo_light
+    Image(
+        painter = painterResource(id = logoRes),
+        contentDescription = "Course Hub Learning Platform",
+        contentScale = ContentScale.Fit,
+        modifier = modifier.height(height)
+    )
+}
+
 @Composable
 fun LiquidBrandingFooter(
     modifier: Modifier = Modifier,
@@ -1910,7 +1866,7 @@ fun LiquidBrandingFooter(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "Developed by Hriddhi, Owned by Lucifer",
+                text = "Developed by Hriddhi, owned by Lucifer.",
                 color = glass.textPrimary.copy(alpha = 0.90f),
                 fontSize = if (compact) 11.sp else 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -2127,7 +2083,6 @@ fun GlassFloatingNavBar(
 ) {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
-    val isObsidianClear = uiStyle == GlassUiStyle.OBSIDIAN_LIQUID_CLEAR
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val isDarkLiquidFluid = uiStyle == GlassUiStyle.DARK_LIQUID_FLUID
     val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
@@ -2142,7 +2097,7 @@ fun GlassFloatingNavBar(
     )
     val effectivePos = if (reducedMotion) selectedIndex.toFloat() else (pageOffset ?: animatedIndex).coerceIn(0f, (count - 1).toFloat())
 
-    val navBgBrush = remember(glass, isObsidianClear, isWaterRipple, isDarkLiquidFluid, isEmeraldAurora) {
+    val navBgBrush = remember(glass, isWaterRipple, isDarkLiquidFluid, isEmeraldAurora) {
         when {
             isEmeraldAurora -> Brush.horizontalGradient(
                 colors = listOf(
@@ -2161,12 +2116,6 @@ fun GlassFloatingNavBar(
                 colors = listOf(
                     Color(0x5E16253A),
                     Color(0x8208101C)
-                )
-            )
-            isObsidianClear -> Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xEB1A1E25),
-                    Color(0xF50E1116)
                 )
             )
             else -> Brush.verticalGradient(
@@ -2394,47 +2343,6 @@ fun GlassFloatingNavBar(
                         start = Offset(barLeft, top + pillH - 2.dp.toPx()),
                         end = Offset(barLeft + barW, top + pillH - 2.dp.toPx()),
                         strokeWidth = 2.6.dp.toPx()
-                    )
-                } else if (isObsidianClear) {
-                    // WWDC Liquid Clear Morphing Glass Lens over Matte Obsidian Dock
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.24f),
-                                glass.accentPrimary.copy(alpha = 0.16f),
-                                Color.White.copy(alpha = 0.08f)
-                            ),
-                            startY = top,
-                            endY = top + pillH
-                        ),
-                        topLeft = Offset(left, top),
-                        size = Size(pillW, pillH),
-                        cornerRadius = cr
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.48f), Color.Transparent),
-                            startY = top,
-                            endY = top + pillH * 0.42f
-                        ),
-                        topLeft = Offset(left + 2f, top + 1f),
-                        size = Size((pillW - 4f).coerceAtLeast(0f), pillH * 0.42f),
-                        cornerRadius = cr
-                    )
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.70f),
-                                glass.accentPrimary.copy(alpha = 0.55f),
-                                Color.White.copy(alpha = 0.30f)
-                            ),
-                            start = Offset(left, top),
-                            end = Offset(left + pillW, top + pillH)
-                        ),
-                        topLeft = Offset(left, top),
-                        size = Size(pillW, pillH),
-                        cornerRadius = cr,
-                        style = Stroke(width = 1.15.dp.toPx())
                     )
                 } else {
                     drawRoundRect(

@@ -47,14 +47,55 @@ object PresenceTimeFormatter {
             }
         }.getOrDefault(isoTimestamp.take(16))
     }
+
+    /**
+     * Smart study-duration formatter matching Web dashboard:
+     * < 60 mins -> "X mins", >= 60 mins -> "X hr Y mins" (or "X hr").
+     */
+    fun formatStudyDuration(totalSeconds: Int): String {
+        val safeSec = totalSeconds.coerceAtLeast(0)
+        if (safeSec == 0) return "0 mins"
+        if (safeSec < 60) return "< 1 min"
+        val totalMins = safeSec / 60
+        if (totalMins < 60) {
+            return "$totalMins ${if (totalMins == 1) "min" else "mins"}"
+        }
+        val hrs = totalMins / 60
+        val remMins = totalMins % 60
+        val hrLabel = "$hrs ${if (hrs == 1) "hr" else "hrs"}"
+        return if (remMins == 0) hrLabel else "$hrLabel $remMins ${if (remMins == 1) "min" else "mins"}"
+    }
 }
 
 @Singleton
 class PresenceRepository @Inject constructor(
     private val supabase: SupabaseClient
 ) {
+    /**
+     * Called ONLY on explicit verified authentication (signIn / signUp).
+     * Records accurate last_login_at without being overwritten by normal app resumes.
+     */
+    suspend fun recordVerifiedLogin(userId: String) {
+        if (userId.isBlank()) return
+        val nowIso = Instant.now().toString()
+        runCatching {
+            val payload = buildJsonObject {
+                put("user_id", userId)
+                put("is_online", true)
+                put("last_login_at", nowIso)
+                put("last_active_at", nowIso)
+                put("updated_at", nowIso)
+            }
+            supabase.postgrest["student_live_activity"].upsert(payload)
+        }
+    }
+
     suspend fun markOnline(userId: String, isLogin: Boolean = false) {
         if (userId.isBlank()) return
+        if (isLogin) {
+            recordVerifiedLogin(userId)
+            return
+        }
         val nowIso = Instant.now().toString()
         runCatching {
             val payload = buildJsonObject {
@@ -62,9 +103,6 @@ class PresenceRepository @Inject constructor(
                 put("is_online", true)
                 put("last_active_at", nowIso)
                 put("updated_at", nowIso)
-                if (isLogin) {
-                    put("last_login_at", nowIso)
-                }
             }
             supabase.postgrest["student_live_activity"].upsert(payload)
         }

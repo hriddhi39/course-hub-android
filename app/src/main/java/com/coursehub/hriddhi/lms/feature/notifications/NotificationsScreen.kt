@@ -54,6 +54,14 @@ class NotificationsViewModel @Inject constructor(
     fun markRead(id: String) {
         viewModelScope.launch { studentRepository.markNotificationRead(id) }
     }
+
+    fun markAllRead() {
+        val uid = authRepository.sessionState.value?.userId ?: return
+        viewModelScope.launch {
+            studentRepository.markAllNotificationsRead(uid)
+            authRepository.emitToast("All notifications marked as read ✓")
+        }
+    }
 }
 
 @Composable
@@ -85,6 +93,11 @@ fun NotificationsScreen(
                     color = glass.textPrimary,
                     modifier = Modifier.weight(1f)
                 )
+                if (itemsList.any { !it.isRead }) {
+                    TextButton(onClick = { viewModel.markAllRead() }) {
+                        Text("Mark all", color = glass.accentPrimary)
+                    }
+                }
                 AnimatedRefreshButton(
                     isRefreshing = refreshing,
                     onClick = { viewModel.refresh() }

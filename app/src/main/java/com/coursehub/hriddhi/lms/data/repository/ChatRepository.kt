@@ -40,7 +40,7 @@ object ChatDeduplicator {
     ): List<CachedMessageEntity> {
         val filtered = existing.filterNot { item ->
             item.id == incoming.id || (
-                item.deliveryState == "SENDING" &&
+                (item.deliveryState == "SENDING" || item.deliveryState == "QUEUED") &&
                     item.senderId == incoming.senderId &&
                     item.body == incoming.body &&
                     item.conversationId == incoming.conversationId
@@ -171,7 +171,7 @@ class ChatRepository @Inject constructor(
         )
 
         if (!connectivity.isOnline.value) {
-            chatDao.upsertMessage(localMsg.copy(deliveryState = "FAILED"))
+            chatDao.upsertMessage(localMsg.copy(deliveryState = "QUEUED"))
             pendingActionDao.enqueue(
                 PendingActionEntity(
                     id = tempId,
@@ -325,6 +325,33 @@ class ChatRepository @Inject constructor(
             AdminChatModerationRequest(action = "soft_delete_message", messageId = messageId)
         )
         Unit
+    }
+
+    suspend fun clearUnreadCounterForViewer(conversationId: String, isAdminViewer: Boolean) {
+        if (isAdminViewer) {
+            chatDao.clearAdminUnreadLocal(conversationId)
+            runCatching {
+                supabase.postgrest["direct_conversations"].update({
+                    set("unread_by_admin", 0)
+                }) {
+                    filter { eq("id", conversationId) }
+                }
+            }
+        } else {
+            chatDao.clearStudentUnreadLocal(conversationId)
+            runCatching {
+                supabase.postgrest["direct_conversations"].update({
+                    set("unread_by_student", 0)
+                }) {
+                    filter { eq("id", conversationId) }
+                }
+            }
+        }
+    }
+
+    fun resetRealtimeSubscriptions() {
+        subscribedConversationId = null
+        adminInboxSubscribed = false
     }
 
     suspend fun archiveConversation(conversationId: String, archive: Boolean = true): Result<Unit> =

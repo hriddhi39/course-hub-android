@@ -51,6 +51,15 @@ class AuthViewModel @Inject constructor(
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
     val displacedSessionNotice: StateFlow<String?> = authRepository.displacedSessionNotice
 
+    private val _registrationEnabled = MutableStateFlow(true)
+    val registrationEnabled: StateFlow<Boolean> = _registrationEnabled.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _registrationEnabled.value = authRepository.isRegistrationEnabled()
+        }
+    }
+
     fun dismissDisplacedNotice() {
         authRepository.clearDisplacedSessionNotice()
     }
@@ -156,17 +165,7 @@ fun LoginScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PrismaticAvatarRing(initials = "CH", size = 56.dp)
-                Text(
-                    text = "Course Hub",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = glass.textPrimary
-                )
-            }
+            CourseHubBrandLockup(height = 118.dp)
             Spacer(Modifier.height(10.dp))
             Text(
                 text = "Welcome Back",
@@ -353,6 +352,7 @@ fun RegisterScreen(
     viewModel: AuthViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
+    val registrationEnabled by viewModel.registrationEnabled.collectAsState()
     val glass = LocalGlassColors.current
     val triggerHaptic = rememberSafeHaptic()
     val focusManager = LocalFocusManager.current
@@ -372,12 +372,17 @@ fun RegisterScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp)
         ) {
+            CourseHubLogoMark(size = 64.dp)
+            Spacer(Modifier.height(12.dp))
             LiquidGlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(22.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("Create Free Student Account", style = MaterialTheme.typography.titleLarge, color = glass.textPrimary)
+                    if (!registrationEnabled) {
+                        GlassBadge("Self-registration is currently disabled by administrator", CourseHubPalette.AuroraAmber)
+                    }
                     GlassTextField(
                         value = fullName,
                         onValueChange = { fullName = it; viewModel.clearMessages() },
@@ -413,8 +418,9 @@ fun RegisterScreen(
                         Text(it, color = CourseHubPalette.AuroraLime, style = MaterialTheme.typography.bodyMedium)
                     }
                     PearlPrimaryButton(
-                        text = "Create Account",
+                        text = if (registrationEnabled) "Create Account" else "Registration Closed",
                         loading = state.isLoading,
+                        enabled = registrationEnabled,
                         onClick = {
                             focusManager.clearFocus()
                             viewModel.signUp(fullName, email, password)
