@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -1088,6 +1089,34 @@ fun AdminControlCenterScreen(
     val watchingCount = remember(state.liveActivities) {
         state.liveActivities.count { it.isOnline && it.isWatching && PresenceTimeFormatter.isRecentlyActive(it.lastActiveAt) }
     }
+    val mergedActivities = remember(state.liveActivities, state.students) {
+        val activityByUser = state.liveActivities.associateBy { it.userId }
+        val studentFallbackMap = state.students.associateBy { it.id }
+        val enrichedExisting = state.liveActivities.map { act ->
+            val stu = studentFallbackMap[act.userId]
+            if (act.lastLoginAt.isNullOrBlank() && !stu?.lastLoginAt.isNullOrBlank()) {
+                act.copy(lastLoginAt = stu?.lastLoginAt)
+            } else act
+        }
+        val neverLoggedInRows = state.students
+            .filter { !it.isStaffAccount() && it.id !in activityByUser }
+            .map { stu ->
+                StudentLiveActivityDto(
+                    userId = stu.id,
+                    isOnline = false,
+                    isWatching = false,
+                    lastActiveAt = "",
+                    lastLoginAt = stu.lastLoginAt,
+                    profiles = ProfileMiniDto(
+                        id = stu.id,
+                        fullName = stu.fullName,
+                        email = stu.email,
+                        status = stu.status
+                    )
+                )
+            }
+        enrichedExisting + neverLoggedInRows
+    }
 
     var resetTargetStudent by remember { mutableStateOf<AdminStudentDto?>(null) }
     var resetTempPass by remember { mutableStateOf("") }
@@ -1373,35 +1402,6 @@ fun AdminControlCenterScreen(
                         }
                     }
                 }
-                val mergedActivities = remember(state.liveActivities, state.students) {
-                    val activityByUser = state.liveActivities.associateBy { it.userId }
-                    val studentFallbackMap = state.students.associateBy { it.id }
-                    val enrichedExisting = state.liveActivities.map { act ->
-                        val stu = studentFallbackMap[act.userId]
-                        if (act.lastLoginAt.isNullOrBlank() && !stu?.lastLoginAt.isNullOrBlank()) {
-                            act.copy(lastLoginAt = stu?.lastLoginAt)
-                        } else act
-                    }
-                    val neverLoggedInRows = state.students
-                        .filter { !it.isStaffAccount() && it.id !in activityByUser }
-                        .map { stu ->
-                            StudentLiveActivityDto(
-                                userId = stu.id,
-                                isOnline = false,
-                                isWatching = false,
-                                lastActiveAt = "",
-                                lastLoginAt = stu.lastLoginAt,
-                                profiles = ProfileMiniDto(
-                                    id = stu.id,
-                                    fullName = stu.fullName,
-                                    email = stu.email,
-                                    status = stu.status
-                                )
-                            )
-                        }
-                    enrichedExisting + neverLoggedInRows
-                }
-
                 item {
                     val neverCount = mergedActivities.count { it.lastLoginAt.isNullOrBlank() && it.lastActiveAt.isBlank() }
                     val filters = listOf("All", "Online Now", "In Class", "Never Logged In")
