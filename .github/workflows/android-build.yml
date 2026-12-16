@@ -99,8 +99,12 @@ jobs:
           gradle assembleRelease --stacktrace
           APK_FILE=$(ls app/build/outputs/apk/release/*-release.apk | head -n 1)
           sha256sum "$APK_FILE" | awk '{print $1}' > app/build/outputs/apk/release/course-hub-release.apk.sha256
+          APP_VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
           echo "RELEASE_APK_PATH=$APK_FILE" >> "$GITHUB_ENV"
           echo "RELEASE_SHA256=$(cat app/build/outputs/apk/release/course-hub-release.apk.sha256)" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$APP_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> "$GITHUB_ENV"
 
       - name: Upload Signed Release APK & SHA-256 Artifact
         if: steps.signing.outputs.has_signing == 'true'
@@ -120,6 +124,8 @@ jobs:
           body: |
             Course Hub Native Android Release ${{ github.ref_name }}
 
+            VERSION_NAME: ${{ env.APP_VERSION_NAME }}
+            VERSION_CODE: ${{ env.APP_VERSION_CODE }}
             SHA256: ${{ env.RELEASE_SHA256 }}
           files: |
             app/build/outputs/apk/release/*-release.apk
