@@ -792,22 +792,6 @@ fun LiquidGlassCard(
 }
 
 @Composable
-fun LiquidGlassPanel(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 26.dp,
-    contentPadding: PaddingValues = PaddingValues(18.dp),
-    content: @Composable BoxScope.() -> Unit
-) {
-    LiquidGlassCard(
-        modifier = modifier,
-        cornerRadius = cornerRadius,
-        contentPadding = contentPadding,
-        onClick = null,
-        content = content
-    )
-}
-
-@Composable
 fun LiquidDropletSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -1931,60 +1915,6 @@ fun LiquidBrandingFooter(
 }
 
 @Composable
-fun GlassShimmerSkeleton(
-    modifier: Modifier = Modifier,
-    height: Dp = 96.dp,
-    cornerRadius: Dp = 22.dp
-) {
-    val glass = LocalGlassColors.current
-    val reducedMotion = LocalReducedMotion.current
-    val shiftState: State<Float> = if (reducedMotion) {
-        remember { mutableFloatStateOf(0f) }
-    } else {
-        val transition = rememberInfiniteTransition(label = "shimmer")
-        transition.animateFloat(
-            initialValue = -300f,
-            targetValue = 900f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = LinearEasing)
-            ),
-            label = "shimmerShift"
-        )
-    }
-    val isEmeraldAurora = LocalGlassUiStyle.current == GlassUiStyle.EMERALD_AURORA
-    val base = when {
-        isEmeraldAurora -> CourseHubPalette.EmeraldSubCardGreen.copy(alpha = 0.62f)
-        glass.isDark -> Color.White.copy(alpha = 0.06f)
-        else -> Color(0x180F172A)
-    }
-    val highlight = when {
-        isEmeraldAurora -> CourseHubPalette.EmeraldChampagne.copy(alpha = 0.16f)
-        glass.isDark -> Color.White.copy(alpha = 0.15f)
-        else -> Color(0x30FFFFFF)
-    }
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(RoundedCornerShape(cornerRadius))
-            .drawBehind {
-                val brush = if (reducedMotion) {
-                    Brush.linearGradient(listOf(base, base))
-                } else {
-                    val shift = shiftState.value
-                    Brush.linearGradient(
-                        colors = listOf(base, highlight, base),
-                        start = Offset(shift, 0f),
-                        end = Offset(shift + 320f, 180f)
-                    )
-                }
-                drawRect(brush)
-            }
-            .border(1.dp, glass.glassBorder, RoundedCornerShape(cornerRadius))
-    )
-}
-
-@Composable
 fun DynamicGlassToast(
     message: String?,
     isError: Boolean = false,
@@ -2233,7 +2163,7 @@ fun GlassFloatingNavBar(
                                 indication = null
                             ) {
                                 triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                if (!selected) onSelectIndex(index)
+                                onSelectIndex(index)
                             }
                     ) {
                         Icon(

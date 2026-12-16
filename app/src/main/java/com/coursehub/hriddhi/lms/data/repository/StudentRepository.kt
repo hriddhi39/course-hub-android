@@ -228,7 +228,7 @@ class StudentRepository @Inject constructor(
             }
             val updatedAtFromProg = prog?.updatedAt?.takeIf { it.isNotBlank() }?.let {
                 runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
-            } ?: now
+            } ?: 0L
             CachedCourseEntity(
                 id = c.id,
                 slug = c.slug,

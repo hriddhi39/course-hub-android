@@ -936,7 +936,7 @@ fun ThemeStylePickerScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (active) CourseHubPalette.SageSoft else CourseHubPalette.SageCardFill)
+                                .background(if (active) CourseHubPalette.SageSoft else if (glass.isDark) CourseHubPalette.SageCardFill else glass.elevatedSurface)
                                 .border(1.dp, if (active) Color.Transparent else glass.glassBorder, RoundedCornerShape(999.dp))
                                 .clickable {
                                     triggerHaptic(HapticFeedbackType.TextHandleMove)

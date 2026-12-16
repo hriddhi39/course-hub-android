@@ -615,7 +615,7 @@ fun StudentDashboardScreen(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0x1FEEF5F0))
+                                    .background(if (glass.isDark) Color(0x1FEEF5F0) else glass.glassBorder.copy(alpha = 0.35f))
                             ) {
                                 Icon(
                                     imageVector = LucideIcons.Compass,
@@ -741,7 +741,7 @@ fun MyCoursesScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(CourseHubPalette.SageCardFill)
+                                .background(if (glass.isDark) CourseHubPalette.SageCardFill else glass.elevatedSurface)
                                 .border(1.dp, glass.glassBorder, RoundedCornerShape(18.dp))
                                 .padding(vertical = 10.dp)
                         ) {
@@ -959,7 +959,7 @@ fun MarketplaceScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(13.dp))
-                                    .background(Color(0x1FEEF5F0))
+                                    .background(if (glass.isDark) Color(0x1FEEF5F0) else glass.glassBorder.copy(alpha = 0.35f))
                             ) {
                                 Icon(
                                     imageVector = LucideIcons.Bookmark,

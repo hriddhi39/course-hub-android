@@ -17,8 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -203,7 +201,7 @@ fun DocumentsVaultScreen(
                             text = if (docs.isEmpty()) {
                                 "No documents available yet. Study materials unlock automatically when granted or when you are enrolled in a course."
                             } else {
-                                "No documents match "$searchQuery"."
+                                "No documents match \"$searchQuery\"."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = glass.textSecondary,
@@ -254,14 +252,14 @@ fun DocumentsVaultScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0x24B7CEC2))
+                                        .background(if (glass.isDark) Color(0x24B7CEC2) else glass.glassBorder.copy(alpha = 0.35f))
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = "View Only",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = CourseHubPalette.SageSoft
+                                        color = if (glass.isDark) CourseHubPalette.SageSoft else glass.textPrimary
                                     )
                                 }
                                 if (doc.isHidden) {
@@ -351,9 +349,14 @@ fun ProtectedDocumentViewerScreen(
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
-                    }
+                    SageRoundIconButton(
+                        icon = LucideIcons.ChevronLeft,
+                        contentDescription = "Back",
+                        onClick = onBack,
+                        size = 44.dp,
+                        iconSize = 20.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Column {
                         Text("Protected Reader", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                         Text(
@@ -383,7 +386,7 @@ fun ProtectedDocumentViewerScreen(
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
-                                Icons.Rounded.ZoomOut,
+                                LucideIcons.ZoomOut,
                                 contentDescription = "Zoom out",
                                 tint = if (zoomScale > 1.01f) glass.textPrimary else glass.textSecondary.copy(alpha = 0.4f),
                                 modifier = Modifier.size(18.dp)
@@ -408,7 +411,7 @@ fun ProtectedDocumentViewerScreen(
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
-                                Icons.Rounded.ZoomIn,
+                                LucideIcons.ZoomIn,
                                 contentDescription = "Zoom in",
                                 tint = if (zoomScale < 3.49f) glass.textPrimary else glass.textSecondary.copy(alpha = 0.4f),
                                 modifier = Modifier.size(18.dp)

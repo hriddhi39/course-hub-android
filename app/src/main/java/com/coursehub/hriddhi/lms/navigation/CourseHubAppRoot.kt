@@ -213,10 +213,16 @@ fun CourseHubAppRoot(
         }
     }
 
+    // Run full initial sync ONCE per user session (never re-trigger forceInitialSync on every app resume)
+    LaunchedEffect(session?.userId) {
+        if (session?.userId == null) return@LaunchedEffect
+        rootViewModel.onAppForegrounded(forceInitialSync = true)
+    }
+
+    // Calm 3-minute presence heartbeat loop while app is in foreground
     LaunchedEffect(session?.userId, isAppInForeground) {
         if (session?.userId == null) return@LaunchedEffect
         if (isAppInForeground) {
-            rootViewModel.onAppForegrounded(forceInitialSync = true)
             while (isActive && isAppInForeground) {
                 delay(180_000L) // 3-minute calm heartbeat (saves >80% Supabase egress & log ingestion)
                 rootViewModel.sendPresenceHeartbeat()
@@ -513,8 +519,10 @@ fun CourseHubAppRoot(
                                         onBack = { navController.popBackStack() },
                                         onOpenAdminTab = { tabName ->
                                             requestedAdminTab = tabName
-                                            navController.popBackStack()
-                                            navController.navigate(Routes.ADMIN)
+                                            navController.navigate(Routes.ADMIN) {
+                                                popUpTo(Routes.ADMIN) { inclusive = true }
+                                                launchSingleTop = true
+                                            }
                                         }
                                     )
                                 }

@@ -125,7 +125,7 @@ fun NotificationsScreen(
                                 .weight(1f)
                                 .height(44.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) CourseHubPalette.SageSoft else CourseHubPalette.SageCardFill)
+                                .background(if (selected) CourseHubPalette.SageSoft else if (glass.isDark) CourseHubPalette.SageCardFill else glass.elevatedSurface)
                                 .border(1.dp, if (selected) Color.Transparent else glass.glassBorder, RoundedCornerShape(999.dp))
                                 .clickable {
                                     triggerHaptic(HapticFeedbackType.TextHandleMove)

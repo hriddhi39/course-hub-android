@@ -368,8 +368,11 @@ fun DirectChatScreen(
                                 )
                             )
                             .background(
-                                if (isMine) CourseHubPalette.SageSurface
-                                else CourseHubPalette.SageCardFill
+                                if (isMine) {
+                                    if (glass.isDark) CourseHubPalette.SageSurface else glass.accentPrimary.copy(alpha = 0.16f)
+                                } else {
+                                    if (glass.isDark) CourseHubPalette.SageCardFill else glass.elevatedSurface
+                                }
                             )
                             .border(
                                 1.dp,
@@ -449,7 +452,7 @@ fun DirectChatScreen(
                     if (uploading) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Rounded.Image, contentDescription = "Attach image", tint = CourseHubPalette.AuroraAqua)
+                        Icon(LucideIcons.ImageIcon, contentDescription = "Attach image", tint = glass.textPrimary, modifier = Modifier.size(21.dp))
                     }
                 }
             }
