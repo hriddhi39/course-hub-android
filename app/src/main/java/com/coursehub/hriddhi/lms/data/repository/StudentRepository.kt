@@ -14,18 +14,14 @@ import java.time.format.DateTimeFormatter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
-import io.github.jan.supabase.realtime.PostgresAction
-import io.github.jan.supabase.realtime.channel
-import io.github.jan.supabase.realtime.postgresChangeFlow
-import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -45,7 +41,6 @@ class StudentRepository @Inject constructor(
     private val pendingActionDao: PendingActionDao,
     private val dailyStudyLogDao: DailyStudyLogDao,
     private val connectivity: ConnectivityMonitor,
-    private val documentRepository: DocumentRepository,
     private val json: Json
 ) {
     private val dhakaZone: ZoneId = ZoneId.of("Asia/Dhaka")
@@ -53,65 +48,39 @@ class StudentRepository @Inject constructor(
 
     fun todayStudyDateString(): String = LocalDate.now(dhakaZone).format(dateFormatter)
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var realtimeSyncUserId: String? = null
-    private var realtimeJob: Job? = null
     private var debounceSyncJob: Job? = null
     @Volatile private var activeCourseId: String? = null
+    @Volatile private var lastDashboardSyncMs: Long = 0L
 
     fun setActiveCourseForSync(courseId: String?) {
         activeCourseId = courseId
     }
 
-    fun syncNow(userId: String) {
-        scheduleDebouncedSync(userId, delayMs = 0L)
+    /**
+     * Egress-friendly foreground sync: skips redundant multi-table queries if local Room cache
+     * was already refreshed within [minIntervalMs] (default 5 minutes).
+     * Explicit Pull-to-Refresh and Manual Refresh always call [refreshDashboardData] directly.
+     */
+    fun syncIfStale(userId: String, minIntervalMs: Long = 5 * 60_000L) {
+        val now = System.currentTimeMillis()
+        if (now - lastDashboardSyncMs < minIntervalMs) return
+        syncNow(userId)
     }
 
-    private fun scheduleDebouncedSync(userId: String, delayMs: Long = 350L) {
+    fun syncNow(userId: String) {
         debounceSyncJob?.cancel()
         debounceSyncJob = syncScope.launch {
-            if (delayMs > 0L) delay(delayMs)
             runCatching { refreshDashboardData(userId) }
-            runCatching { documentRepository.refreshDocuments(userId = userId) }
             activeCourseId?.let { cid ->
                 runCatching { refreshCourseCurriculum(userId, cid) }
             }
         }
     }
 
-    fun startRealtimeCatalogSync(userId: String) {
-        if (realtimeSyncUserId == userId && realtimeJob?.isActive == true) return
-        stopRealtimeCatalogSync()
-        realtimeSyncUserId = userId
-
-        realtimeJob = syncScope.launch {
-            runCatching {
-                val channel = supabase.realtime.channel("catalog_live_sync_$userId")
-                val coursesFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "courses" }
-                val subjectsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "course_subjects" }
-                val modulesFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "course_modules" }
-                val lessonsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "lessons" }
-                val enrollmentsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "enrollments" }
-                val documentsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "documents" }
-                val announcementsFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") { table = "announcements" }
-
-                channel.subscribe()
-
-                launch { coursesFlow.collect { scheduleDebouncedSync(userId) } }
-                launch { subjectsFlow.collect { scheduleDebouncedSync(userId) } }
-                launch { modulesFlow.collect { scheduleDebouncedSync(userId) } }
-                launch { lessonsFlow.collect { scheduleDebouncedSync(userId) } }
-                launch { enrollmentsFlow.collect { scheduleDebouncedSync(userId) } }
-                launch { documentsFlow.collect { scheduleDebouncedSync(userId) } }
-                launch { announcementsFlow.collect { scheduleDebouncedSync(userId) } }
-            }
-        }
-    }
-
     fun stopRealtimeCatalogSync() {
         debounceSyncJob?.cancel()
-        realtimeJob?.cancel()
-        realtimeSyncUserId = null
         activeCourseId = null
+        lastDashboardSyncMs = 0L
     }
 
     fun observeAllCourses(): Flow<List<CachedCourseEntity>> = courseDao.observeAllCourses()
@@ -152,7 +121,10 @@ class StudentRepository @Inject constructor(
             val announcementsDef = async {
                 runCatching {
                     supabase.postgrest["announcements"]
-                        .select { order("created_at", Order.DESCENDING) }
+                        .select {
+                            order("created_at", Order.DESCENDING)
+                            limit(30)
+                        }
                         .decodeList<AnnouncementDto>()
                 }.getOrDefault(emptyList())
             }
@@ -162,6 +134,7 @@ class StudentRepository @Inject constructor(
                         .select {
                             filter { eq("user_id", userId) }
                             order("created_at", Order.DESCENDING)
+                            limit(50)
                         }.decodeList<NotificationDto>()
                 }.getOrDefault(emptyList())
             }
@@ -201,6 +174,41 @@ class StudentRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val nowInstant = Instant.now()
 
+        // Low-egress narrow projection: fetch ONLY (id, course_id, title, sort_order, is_locked) for accessible courses
+        val accessibleIdsForLessons = courses.filter { c ->
+            val en = enrollmentMap[c.id]
+            val exp = en?.expiresAt?.takeIf { it.isNotBlank() }?.let {
+                runCatching { Instant.parse(it).isBefore(nowInstant) }.getOrDefault(false)
+            } ?: false
+            (en?.status == "active" && !exp) || (c.isFree && c.publicationStatus == "published")
+        }.map { it.id }
+
+        val (courseLessonsByCourse, completedLessonIds) = if (accessibleIdsForLessons.isNotEmpty()) {
+            val lessonsListDef = async {
+                runCatching {
+                    supabase.postgrest["lessons"]
+                        .select(Columns.list("id", "course_id", "title", "sort_order", "is_locked")) {
+                            filter { isIn("course_id", accessibleIdsForLessons) }
+                            order("sort_order", Order.ASCENDING)
+                        }.decodeList<LessonSummaryDto>()
+                }.getOrDefault(emptyList())
+            }
+            val lpListDef = async {
+                runCatching {
+                    supabase.postgrest["lesson_progress"]
+                        .select(Columns.list("lesson_id")) {
+                            filter {
+                                eq("user_id", userId)
+                                eq("is_completed", true)
+                            }
+                        }.decodeList<LessonProgressDto>()
+                        .map { it.lessonId }
+                        .toSet()
+                }.getOrDefault(emptySet())
+            }
+            lessonsListDef.await().groupBy { it.courseId } to lpListDef.await()
+        } else emptyMap<String, List<LessonSummaryDto>>() to emptySet<String>()
+
         val entities = courses.map { c ->
             val enroll = enrollmentMap[c.id]
             val rawStatus = enroll?.status ?: "none"
@@ -209,6 +217,18 @@ class StudentRepository @Inject constructor(
             } ?: false
             val status = if (rawStatus == "active" && isExpired) "expired" else rawStatus
             val prog = progressMap[c.id]
+            val cLessons = courseLessonsByCourse[c.id].orEmpty()
+            val lastWatchedLesson = prog?.lastLessonId?.let { lid -> cLessons.firstOrNull { it.id == lid } }
+            val firstUncompleted = cLessons.firstOrNull { it.id !in completedLessonIds && !it.isLocked }
+            val resolvedNextLesson = when {
+                lastWatchedLesson != null && lastWatchedLesson.id !in completedLessonIds -> lastWatchedLesson
+                firstUncompleted != null -> firstUncompleted
+                lastWatchedLesson != null -> lastWatchedLesson
+                else -> cLessons.firstOrNull()
+            }
+            val updatedAtFromProg = prog?.updatedAt?.takeIf { it.isNotBlank() }?.let {
+                runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
+            } ?: now
             CachedCourseEntity(
                 id = c.id,
                 slug = c.slug,
@@ -230,12 +250,14 @@ class StudentRepository @Inject constructor(
                 enrollmentStatus = status,
                 progressPercent = prog?.progressPercent ?: 0.0,
                 completedLessons = prog?.completedLessons ?: 0,
-                totalLessons = prog?.totalLessons ?: 0,
-                lastLessonId = prog?.lastLessonId,
+                totalLessons = (prog?.totalLessons ?: 0).coerceAtLeast(cLessons.size),
+                lastLessonId = resolvedNextLesson?.id ?: prog?.lastLessonId,
+                nextLessonTitle = resolvedNextLesson?.title,
                 structureType = c.structureType,
-                updatedAtMs = now
+                updatedAtMs = updatedAtFromProg
             )
         }
+        lastDashboardSyncMs = now
         courseDao.replaceAllCourses(entities)
 
         // Sync remote bookmarks table cleanly (with lesson/course title resolution)
@@ -249,9 +271,9 @@ class StudentRepository @Inject constructor(
                 val lessonTitleMap = if (lessonIds.isNotEmpty()) {
                     runCatching {
                         supabase.postgrest["lessons"]
-                            .select {
+                            .select(Columns.list("id", "course_id", "title", "sort_order", "is_locked")) {
                                 filter { isIn("id", lessonIds) }
-                            }.decodeList<LessonDto>()
+                            }.decodeList<LessonSummaryDto>()
                             .associate { it.id to it.title }
                     }.getOrDefault(emptyMap())
                 } else emptyMap()
@@ -539,6 +561,7 @@ class StudentRepository @Inject constructor(
                 .select {
                     filter { eq("user_id", userId) }
                     order("created_at", Order.DESCENDING)
+                    limit(50)
                 }.decodeList<NotificationDto>()
             notificationDao.replaceAllNotifications(
                 notifications.map {

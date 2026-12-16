@@ -22,6 +22,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,20 @@ object CourseHubPalette {
     val FluidMistTeal = Color(0xFF6ECBB8)
     val FluidWarmWhite = Color(0xFFF6F4F2)
     val FluidWarmMuted = Color(0xFFD0CAC5)
+
+    // iPhone-Inspired Calm Sage Frosted Glass Palette (Default v3.0.0)
+    val SageBg = Color(0xFF12201A)
+    val SageSurface = Color(0xFF294239)
+    val SageSecondary = Color(0xFF4F6C62)
+    val SageAccent = Color(0xFF7D9A8E)
+    val SageSoft = Color(0xFFB7CEC2)
+    val SageText = Color(0xFFEEF5F0)
+    val SageTextMuted = Color(0xFF9EB3A8)
+    val SageCardFill = Color(0x21B7CEC2) // rgba(183,206,194,0.13)
+    val SageCardBorder = Color(0x24EEF5F0)
+    val SageDockFill = Color(0x2BD6E8E0) // rgba(214,232,224,0.17)
+    val SageActivePill = Color(0x29EEF5F0)
+    val SageDangerSoft = Color(0xFFE88C84)
 
     // THEME 01 — Emerald Aurora Glass (Exact Pixel-Sampled Palette from Reference Image 01)
     val EmeraldDeepBase = Color(0xFF0C1819)
@@ -163,6 +178,26 @@ private val LightGlassColors = GlassColors(
     accentSecondary = Color(0xFF7C3AED)
 )
 
+private val SageFrostedGlassColors = GlassColors(
+    isDark = true,
+    baseBg = CourseHubPalette.SageBg,
+    cardGradientStart = CourseHubPalette.SageCardFill,
+    cardGradientMid = CourseHubPalette.SageCardFill,
+    cardGradientEnd = CourseHubPalette.SageCardFill,
+    topGloss = Color(0x0DEEF5F0),
+    elevatedSurface = Color(0x26B7CEC2),
+    glassBorder = CourseHubPalette.SageCardBorder,
+    specularHighlight = Color(0x26EEF5F0),
+    textPrimary = CourseHubPalette.SageText,
+    textSecondary = CourseHubPalette.SageTextMuted,
+    aura1 = Color(0x424F6C62),
+    aura2 = Color(0x30294239),
+    aura3 = Color(0x367D9A8E),
+    aura4 = Color(0x24294239),
+    accentPrimary = CourseHubPalette.SageSoft,
+    accentSecondary = CourseHubPalette.SageAccent
+)
+
 private val EmeraldAuroraGlassColors = GlassColors(
     isDark = true,
     baseBg = CourseHubPalette.EmeraldDeepBase,
@@ -228,7 +263,7 @@ val LocalReducedMotion = compositionLocalOf { false }
 val LocalHapticsEnabled = compositionLocalOf { true }
 val LocalPrivacyBlur = compositionLocalOf { false }
 val LocalAccentTint = compositionLocalOf { GlassAccentTint.AURORA_AQUA }
-val LocalGlassUiStyle = compositionLocalOf { GlassUiStyle.DARK_LIQUID_FLUID }
+val LocalGlassUiStyle = compositionLocalOf { GlassUiStyle.SAGE_FROSTED }
 val LocalWaterQualityPreset = compositionLocalOf { WaterQualityPreset.AUTO }
 val LocalAppInForeground = compositionLocalOf { true }
 
@@ -259,6 +294,22 @@ private val DarkColorScheme = darkColorScheme(
     onSurfaceVariant = CourseHubPalette.DarkTextSecondary,
     error = CourseHubPalette.AuroraCoral,
     onError = Color.White
+)
+
+private val SageFrostedColorScheme = darkColorScheme(
+    primary = CourseHubPalette.SageSoft,
+    onPrimary = CourseHubPalette.SageBg,
+    secondary = CourseHubPalette.SageAccent,
+    onSecondary = CourseHubPalette.SageBg,
+    tertiary = CourseHubPalette.SageSecondary,
+    background = CourseHubPalette.SageBg,
+    onBackground = CourseHubPalette.SageText,
+    surface = CourseHubPalette.SageSurface,
+    onSurface = CourseHubPalette.SageText,
+    surfaceVariant = Color(0xFF1F332B),
+    onSurfaceVariant = CourseHubPalette.SageTextMuted,
+    error = CourseHubPalette.SageDangerSoft,
+    onError = Color(0xFF1A0B0D)
 )
 
 private val EmeraldAuroraColorScheme = darkColorScheme(
@@ -325,53 +376,76 @@ private val LightColorScheme = lightColorScheme(
     onError = Color.White
 )
 
-private val CourseHubTypography = Typography(
-    headlineLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.6).sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.4).sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.2).sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 20.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
-    )
-)
+@Composable
+private fun rememberPlusJakartaTypography(): Typography {
+    val context = LocalContext.current
+    val family = remember(context) {
+        runCatching {
+            val existing = context.assets.list("fonts")?.toSet().orEmpty()
+            val required = listOf(
+                "PlusJakartaSans-Regular.ttf" to FontWeight.Normal,
+                "PlusJakartaSans-Medium.ttf" to FontWeight.Medium,
+                "PlusJakartaSans-SemiBold.ttf" to FontWeight.SemiBold,
+                "PlusJakartaSans-Bold.ttf" to FontWeight.Bold,
+                "PlusJakartaSans-ExtraBold.ttf" to FontWeight.ExtraBold
+            )
+            val loaded = required.mapNotNull { (name, weight) ->
+                if (name in existing) Font(path = "fonts/$name", assetManager = context.assets, weight = weight)
+                else null
+            }
+            if (loaded.isNotEmpty()) FontFamily(loaded) else FontFamily.SansSerif
+        }.getOrDefault(FontFamily.SansSerif)
+    }
+    return remember(family) {
+        Typography(
+            headlineLarge = TextStyle(
+                fontFamily = family,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 28.sp,
+                lineHeight = 34.sp,
+                letterSpacing = (-0.6).sp
+            ),
+            headlineMedium = TextStyle(
+                fontFamily = family,
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+                lineHeight = 28.sp,
+                letterSpacing = (-0.4).sp
+            ),
+            titleLarge = TextStyle(
+                fontFamily = family,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
+                letterSpacing = (-0.25).sp
+            ),
+            titleMedium = TextStyle(
+                fontFamily = family,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.5.sp,
+                lineHeight = 21.sp
+            ),
+            bodyLarge = TextStyle(
+                fontFamily = family,
+                fontWeight = FontWeight.Normal,
+                fontSize = 15.sp,
+                lineHeight = 22.sp
+            ),
+            bodyMedium = TextStyle(
+                fontFamily = family,
+                fontWeight = FontWeight.Normal,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp
+            ),
+            labelMedium = TextStyle(
+                fontFamily = family,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            )
+        )
+    }
+}
 
 private val CourseHubShapes = Shapes(
     small = RoundedCornerShape(14.dp),
@@ -385,8 +459,8 @@ private fun applyAccentTint(
     tint: GlassAccentTint,
     style: GlassUiStyle
 ): GlassColors {
-    // Keep Emerald Aurora Glass 100% faithful to Reference Image 01 (zero purple/blue injection)
-    if (style == GlassUiStyle.EMERALD_AURORA) {
+    // Keep Sage Frosted Glass & Emerald Aurora Glass calm and faithful (zero purple/blue neon injection)
+    if (style == GlassUiStyle.SAGE_FROSTED || style == GlassUiStyle.EMERALD_AURORA) {
         return base
     }
     if (style == GlassUiStyle.DARK_LIQUID_FLUID) {
@@ -452,7 +526,7 @@ fun CourseHubTheme(
     hapticsEnabled: Boolean = true,
     privacyBlurEnabled: Boolean = false,
     accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
-    uiStyle: String = GlassUiStyle.DARK_LIQUID_FLUID.wire,
+    uiStyle: String = GlassUiStyle.SAGE_FROSTED.wire,
     waterQuality: String = WaterQualityPreset.AUTO.wire,
     isAppInForeground: Boolean = true,
     content: @Composable () -> Unit
@@ -476,6 +550,7 @@ fun CourseHubTheme(
     val waterEngine = remember(qualityManager) { WaterRippleEngine(qualityManager) }
 
     val basePalette = when (resolvedStyle) {
+        GlassUiStyle.SAGE_FROSTED -> SageFrostedGlassColors
         GlassUiStyle.EMERALD_AURORA -> EmeraldAuroraGlassColors
         GlassUiStyle.DARK_LIQUID_FLUID -> DarkLiquidFluidGlassColors
         GlassUiStyle.WATER_RIPPLE -> WaterRippleDarkGlassColors
@@ -521,6 +596,8 @@ fun CourseHubTheme(
     )
 
     val dynamicColorScheme = when {
+        resolvedStyle == GlassUiStyle.SAGE_FROSTED ->
+            SageFrostedColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         resolvedStyle == GlassUiStyle.EMERALD_AURORA ->
             EmeraldAuroraColorScheme.copy(primary = animAccentPrimary, secondary = animAccentSecondary)
         resolvedStyle == GlassUiStyle.DARK_LIQUID_FLUID ->
@@ -544,9 +621,10 @@ fun CourseHubTheme(
         LocalAppInForeground provides isAppInForeground,
         LocalWaterRippleEngine provides if (resolvedStyle == GlassUiStyle.WATER_RIPPLE) waterEngine else null
     ) {
+        val dynamicTypography = rememberPlusJakartaTypography()
         MaterialTheme(
             colorScheme = dynamicColorScheme,
-            typography = CourseHubTypography,
+            typography = dynamicTypography,
             shapes = CourseHubShapes,
             content = content
         )

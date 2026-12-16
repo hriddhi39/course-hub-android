@@ -92,6 +92,15 @@ data class CourseModuleDto(
 )
 
 @Serializable
+data class LessonSummaryDto(
+    val id: String,
+    @SerialName("course_id") val courseId: String,
+    val title: String,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("is_locked") val isLocked: Boolean = false
+)
+
+@Serializable
 data class LessonDto(
     val id: String,
     @SerialName("course_id") val courseId: String,

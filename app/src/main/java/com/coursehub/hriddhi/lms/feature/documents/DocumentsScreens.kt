@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,6 +121,7 @@ class DocumentsViewModel @Inject constructor(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DocumentsVaultScreen(
     onOpenViewer: (String) -> Unit,
@@ -141,81 +143,131 @@ fun DocumentsVaultScreen(
         }
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = { viewModel.refresh(showToast = true) },
         modifier = Modifier.fillMaxSize()
     ) {
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Protected Document Vault", style = MaterialTheme.typography.headlineMedium, color = glass.textPrimary)
-                    Text("View-only watermarked PDF & DOCX reader", style = MaterialTheme.typography.bodyMedium, color = glass.textSecondary)
-                }
-                AnimatedRefreshButton(
-                    isRefreshing = refreshing,
-                    onClick = { viewModel.refresh(showToast = true) }
-                )
-            }
-        }
-
-        if (docs.isNotEmpty()) {
+        LazyColumn(
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 116.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
             item {
-                GlassTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = "Search notes, slides, or chapters...",
-                    leadingIcon = Icons.Rounded.Search
-                )
-            }
-        }
-
-        status?.let { msg -> item { GlassBadge(msg, CourseHubPalette.AuroraAqua) } }
-
-        if (filteredDocs.isEmpty()) {
-            item {
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        if (docs.isEmpty()) {
-                            "No documents available yet. Study materials unlock automatically when granted or when you are enrolled in a course."
-                        } else {
-                            "No documents match \"$searchQuery\"."
-                        },
+                        text = "Document Vault",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = glass.textPrimary
+                    )
+                    Text(
+                        text = "View-only watermarked PDF & DOCX reader.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glass.textSecondary
                     )
                 }
             }
-        } else {
-            items(filteredDocs, key = { it.id }) { doc ->
-                LiquidGlassCard(onClick = { onOpenViewer(doc.id) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                if (doc.fileType.equals("pdf", ignoreCase = true)) Icons.Rounded.PictureAsPdf else Icons.Rounded.Description,
-                                contentDescription = null,
-                                tint = if (doc.fileType.equals("pdf", ignoreCase = true)) CourseHubPalette.AuroraCoral else CourseHubPalette.AuroraAqua,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(doc.title, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+
+            if (docs.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search notes, slides, or chapters...", color = glass.textSecondary) },
+                        leadingIcon = {
+                            Icon(LucideIcons.Search, contentDescription = null, tint = glass.textSecondary, modifier = Modifier.size(19.dp))
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = glass.textPrimary,
+                            unfocusedTextColor = glass.textPrimary,
+                            cursorColor = glass.accentPrimary,
+                            focusedContainerColor = if (glass.isDark) CourseHubPalette.SageCardFill else glass.elevatedSurface,
+                            unfocusedContainerColor = if (glass.isDark) CourseHubPalette.SageCardFill else glass.elevatedSurface,
+                            focusedBorderColor = CourseHubPalette.SageSoft.copy(alpha = 0.65f),
+                            unfocusedBorderColor = glass.glassBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            status?.let { msg -> item { GlassBadge(msg, CourseHubPalette.SageSoft) } }
+
+            if (filteredDocs.isEmpty()) {
+                item {
+                    SageGroupedCard {
+                        Text(
+                            text = if (docs.isEmpty()) {
+                                "No documents available yet. Study materials unlock automatically when granted or when you are enrolled in a course."
+                            } else {
+                                "No documents match "$searchQuery"."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = glass.textSecondary,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                }
+            } else {
+                items(filteredDocs, key = { it.id }) { doc ->
+                    SageGroupedCard(cornerRadius = 22.dp) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenViewer(doc.id) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(if (glass.isDark) Color(0x1FEEF5F0) else glass.glassBorder.copy(alpha = 0.35f))
+                            ) {
+                                Icon(
+                                    imageVector = LucideIcons.FileText,
+                                    contentDescription = null,
+                                    tint = glass.textPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    "${doc.fileType.uppercase()} • ${doc.category}",
+                                    text = doc.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = glass.textPrimary
+                                )
+                                Text(
+                                    text = "${doc.fileType.uppercase()} · ${doc.category}",
                                     style = MaterialTheme.typography.bodyMedium,
+                                    fontSize = 12.5.sp,
                                     color = glass.textSecondary
                                 )
                             }
                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                GlassBadge("View Only", CourseHubPalette.AuroraAmber)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0x24B7CEC2))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "View Only",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = CourseHubPalette.SageSoft
+                                    )
+                                }
                                 if (doc.isHidden) {
-                                    GlassBadge("Hidden", CourseHubPalette.AuroraCoral)
+                                    Text("Hidden", fontSize = 10.5.sp, color = CourseHubPalette.SageDangerSoft, fontWeight = FontWeight.SemiBold)
                                 } else if (doc.accessMode.equals("selected_students", ignoreCase = true)) {
-                                    GlassBadge("Personal", CourseHubPalette.AuroraViolet)
+                                    Text("Personal", fontSize = 10.5.sp, color = glass.textSecondary, fontWeight = FontWeight.Medium)
                                 }
                             }
                         }

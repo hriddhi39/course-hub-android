@@ -27,6 +27,7 @@ data class CachedCourseEntity(
     val completedLessons: Int,
     val totalLessons: Int,
     val lastLessonId: String?,
+    val nextLessonTitle: String? = null,
     val structureType: String = "single_subject",
     val updatedAtMs: Long
 )

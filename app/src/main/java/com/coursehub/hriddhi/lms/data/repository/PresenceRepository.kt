@@ -18,7 +18,7 @@ object PresenceTimeFormatter {
     private val timeOnlyFmt = DateTimeFormatter.ofPattern("hh:mm a")
     private val dateTimeFmt = DateTimeFormatter.ofPattern("MMM d, hh:mm a")
 
-    fun isRecentlyActive(isoTimestamp: String?, maxStaleSeconds: Long = 120L): Boolean {
+    fun isRecentlyActive(isoTimestamp: String?, maxStaleSeconds: Long = 240L): Boolean {
         if (isoTimestamp.isNullOrBlank()) return false
         return runCatching {
             val instant = Instant.parse(isoTimestamp)

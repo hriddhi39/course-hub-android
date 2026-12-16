@@ -209,8 +209,9 @@ class AuthRepository @Inject constructor(
         apiCheck.onSuccess { res ->
             if (!res.valid && res.reason == "SESSION_DISPLACED") {
                 handleSessionDisplaced(res.activeDevice)
-                return
             }
+            // Authoritative check succeeded — avoid redundant 3-table PostgREST refetch (saves Supabase egress)
+            return
         }.onFailure { err ->
             if (err is HttpException && err.code() == 401) {
                 val body = runCatching { err.response()?.errorBody()?.string() }.getOrNull().orEmpty()
@@ -221,6 +222,7 @@ class AuthRepository @Inject constructor(
             }
         }
 
+        // Only fall back to direct profile fetch if /api/auth/session could not be reached
         runCatching { refreshSessionProfile(current.userId) }
     }
 
@@ -502,7 +504,8 @@ class AuthRepository @Inject constructor(
     }
 
     private fun startRealtimeSecurityWatchers(userId: String) {
-        studentRepository.startRealtimeCatalogSync(userId)
+        // Egress optimization: do NOT open 7-table catalog Realtime channel in background.
+        // Keep ONLY critical security (session kickout/revocation) + instant Notifications alerts always active!
         if (realtimeStartedForUser == userId) return
         realtimeStartedForUser = userId
 

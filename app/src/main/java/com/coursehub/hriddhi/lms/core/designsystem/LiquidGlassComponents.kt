@@ -414,6 +414,45 @@ private fun EmeraldAuroraAtmosphericBackdrop() {
 }
 
 @Composable
+private fun SageFrostedAtmosphericBackdrop() {
+    Spacer(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                drawRect(color = CourseHubPalette.SageBg)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x524F6C62),
+                            Color(0x24294239),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.92f, h * 0.08f),
+                        radius = w * 0.95f
+                    ),
+                    center = Offset(w * 0.92f, h * 0.08f),
+                    radius = w * 0.95f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x40294239),
+                            Color(0x184F6C62),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.06f, h * 0.88f),
+                        radius = w * 0.88f
+                    ),
+                    center = Offset(w * 0.06f, h * 0.88f),
+                    radius = w * 0.88f
+                )
+            }
+    )
+}
+
+@Composable
 fun LiquidAmbientBackground(
     modifier: Modifier = Modifier,
     allowShaderDisplacement: Boolean = true,
@@ -424,6 +463,7 @@ fun LiquidAmbientBackground(
     val reducedMotion = LocalReducedMotion.current
     val isInForeground = LocalAppInForeground.current
     val waterEngine = LocalWaterRippleEngine.current
+    val isSageFrosted = uiStyle == GlassUiStyle.SAGE_FROSTED
     val isWaterTheme = uiStyle == GlassUiStyle.WATER_RIPPLE
     val isDarkLiquidFluid = uiStyle == GlassUiStyle.DARK_LIQUID_FLUID
     val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
@@ -447,6 +487,7 @@ fun LiquidAmbientBackground(
             .then(viewportModifier)
     ) {
         when {
+            isSageFrosted -> SageFrostedAtmosphericBackdrop()
             isEmeraldAurora -> EmeraldAuroraAtmosphericBackdrop()
             isDarkLiquidFluid -> DarkLiquidFluidAtmosphericBackdrop()
             isWaterTheme -> AmbientWaterBackgroundLayer(
@@ -468,6 +509,7 @@ fun LiquidGlassCard(
 ) {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
+    val isSageFrosted = uiStyle == GlassUiStyle.SAGE_FROSTED
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val isDarkLiquidFluid = uiStyle == GlassUiStyle.DARK_LIQUID_FLUID
     val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
@@ -492,8 +534,14 @@ fun LiquidGlassCard(
         label = "cardPressHighlight"
     )
 
-    val borderBrush = remember(glass, isWaterRipple, isDarkLiquidFluid, isEmeraldAurora) {
+    val borderBrush = remember(glass, isSageFrosted, isWaterRipple, isDarkLiquidFluid, isEmeraldAurora) {
         when {
+            isSageFrosted -> Brush.linearGradient(
+                colors = listOf(
+                    CourseHubPalette.SageCardBorder,
+                    CourseHubPalette.SageCardBorder
+                )
+            )
             isEmeraldAurora -> Brush.linearGradient(
                 colors = listOf(
                     CourseHubPalette.EmeraldGoldBorder.copy(alpha = 0.42f),
@@ -768,6 +816,7 @@ fun LiquidDropletSwitch(
 ) {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
+    val isSageFrosted = uiStyle == GlassUiStyle.SAGE_FROSTED
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
     val reducedMotion = LocalReducedMotion.current
@@ -784,6 +833,7 @@ fun LiquidDropletSwitch(
 
     val trackColor by animateColorAsState(
         targetValue = when {
+            isSageFrosted -> if (checked) CourseHubPalette.SageAccent else Color(0x30B7CEC2)
             isEmeraldAurora -> if (checked) CourseHubPalette.EmeraldTopLeft.copy(alpha = 0.88f) else CourseHubPalette.EmeraldCardCenter.copy(alpha = 0.85f)
             isWaterRipple -> if (checked) glass.accentPrimary.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.11f)
             checked -> glass.accentPrimary.copy(alpha = if (glass.isDark) 0.42f else 0.34f)
@@ -794,6 +844,7 @@ fun LiquidDropletSwitch(
     )
     val borderColor by animateColorAsState(
         targetValue = when {
+            isSageFrosted -> if (checked) Color(0x45EEF5F0) else CourseHubPalette.SageCardBorder
             isEmeraldAurora -> if (checked) CourseHubPalette.EmeraldGoldBorder.copy(alpha = 0.84f) else CourseHubPalette.EmeraldMidTeal.copy(alpha = 0.65f)
             isWaterRipple -> if (checked) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.36f)
             checked -> glass.accentPrimary.copy(alpha = 0.80f)
@@ -1960,6 +2011,9 @@ fun DynamicGlassToast(
                 .clip(RoundedCornerShape(999.dp))
                 .background(
                     when (LocalGlassUiStyle.current) {
+                        GlassUiStyle.SAGE_FROSTED -> Brush.horizontalGradient(
+                            listOf(Color(0xEB223830), Color(0xEB1B2E27))
+                        )
                         GlassUiStyle.EMERALD_AURORA -> Brush.horizontalGradient(
                             listOf(
                                 CourseHubPalette.EmeraldCardTopLeft.copy(alpha = 0.95f),
@@ -1984,6 +2038,9 @@ fun DynamicGlassToast(
                 .border(
                     1.dp,
                     when (LocalGlassUiStyle.current) {
+                        GlassUiStyle.SAGE_FROSTED -> Brush.linearGradient(
+                            listOf(CourseHubPalette.SageCardBorder, CourseHubPalette.SageSoft.copy(alpha = 0.45f))
+                        )
                         GlassUiStyle.EMERALD_AURORA -> Brush.linearGradient(
                             listOf(
                                 CourseHubPalette.EmeraldGoldBorder.copy(alpha = 0.62f),
@@ -2079,10 +2136,15 @@ fun GlassFloatingNavBar(
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    pageOffset: Float? = null
+    pageOffset: Float? = null,
+    onActionButtonClick: (() -> Unit)? = null,
+    actionButtonIcon: ImageVector = LucideIcons.MessageCircle,
+    actionButtonDescription: String = "Message Admin",
+    actionBadgeCount: Int = 0
 ) {
     val glass = LocalGlassColors.current
     val uiStyle = LocalGlassUiStyle.current
+    val isSageFrosted = uiStyle == GlassUiStyle.SAGE_FROSTED
     val isWaterRipple = uiStyle == GlassUiStyle.WATER_RIPPLE
     val isDarkLiquidFluid = uiStyle == GlassUiStyle.DARK_LIQUID_FLUID
     val isEmeraldAurora = uiStyle == GlassUiStyle.EMERALD_AURORA
@@ -2097,367 +2159,140 @@ fun GlassFloatingNavBar(
     )
     val effectivePos = if (reducedMotion) selectedIndex.toFloat() else (pageOffset ?: animatedIndex).coerceIn(0f, (count - 1).toFloat())
 
-    val navBgBrush = remember(glass, isWaterRipple, isDarkLiquidFluid, isEmeraldAurora) {
-        when {
-            isEmeraldAurora -> Brush.horizontalGradient(
-                colors = listOf(
-                    Color(0xD61A2C2A),
-                    Color(0xDE151E20),
-                    Color(0xD6362C22)
-                )
-            )
-            isDarkLiquidFluid -> Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xC2383436),
-                    Color(0xD9241B19)
-                )
-            )
-            isWaterRipple -> Brush.verticalGradient(
-                colors = listOf(
-                    Color(0x5E16253A),
-                    Color(0x8208101C)
-                )
-            )
-            else -> Brush.verticalGradient(
-                colors = listOf(
-                    if (glass.isDark) Color(0xA6162246) else Color(0xE0FFFFFF),
-                    if (glass.isDark) Color(0xD60A1128) else Color(0xD4EDF4FF)
-                )
-            )
-        }
+    val dockFillColor = when {
+        isSageFrosted -> CourseHubPalette.SageDockFill
+        isEmeraldAurora -> Color(0xD61A2C2A)
+        isDarkLiquidFluid -> Color(0xC2322D2E)
+        isWaterRipple -> Color(0x70122030)
+        glass.isDark -> Color(0xB8162246)
+        else -> Color(0xEBFFFFFF)
+    }
+    val dockBorderColor = when {
+        isSageFrosted -> CourseHubPalette.SageCardBorder
+        else -> glass.glassBorder
     }
 
-    Box(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
+        // Main frosted glass pill (icon-only, clean, calm, no glossy highlights)
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(32.dp))
-                .background(navBgBrush)
-                .then(
-                    if (isWaterRipple) {
-                        Modifier.drawBehind {
-                            val r = 32.dp.toPx()
-                            // Upper crystal dome sheen across the floating dock
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
-                                    startY = 0f,
-                                    endY = size.height * 0.44f
-                                ),
-                                size = Size(size.width, size.height * 0.44f),
-                                cornerRadius = CornerRadius(r, r)
-                            )
-                            // Crisp top optical specular ridge
-                            drawLine(
-                                brush = Brush.horizontalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        Color.White.copy(alpha = 0.78f),
-                                        glass.accentPrimary.copy(alpha = 0.45f),
-                                        Color.White.copy(alpha = 0.62f),
-                                        Color.Transparent
-                                    )
-                                ),
-                                start = Offset(r, 1.2f),
-                                end = Offset((size.width - r).coerceAtLeast(r), 1.2f),
-                                strokeWidth = 1.8f
-                            )
-                        }
-                    } else Modifier
-                )
-                .border(
-                    width = if (isWaterRipple || isEmeraldAurora) 1.1.dp else 1.dp,
-                    brush = if (isEmeraldAurora) {
-                        Brush.linearGradient(
-                            listOf(
-                                CourseHubPalette.EmeraldCyanRing.copy(alpha = 0.42f),
-                                CourseHubPalette.EmeraldMidTeal.copy(alpha = 0.46f),
-                                CourseHubPalette.EmeraldGoldBorder.copy(alpha = 0.54f)
-                            )
-                        )
-                    } else if (isWaterRipple) {
-                        Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.74f),
-                                glass.accentPrimary.copy(alpha = 0.42f),
-                                Color.White.copy(alpha = 0.16f),
-                                glass.accentSecondary.copy(alpha = 0.34f),
-                                Color.White.copy(alpha = 0.46f)
-                            )
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(
-                                glass.specularHighlight,
-                                glass.glassBorder
-                            )
-                        )
-                    },
-                    shape = RoundedCornerShape(32.dp)
-                )
-                .padding(horizontal = 6.dp, vertical = 7.dp)
+                .weight(1f)
+                .height(62.dp)
+                .clip(RoundedCornerShape(31.dp))
+                .background(dockFillColor)
+                .border(1.dp, dockBorderColor, RoundedCornerShape(31.dp))
+                .padding(horizontal = 6.dp, vertical = 6.dp)
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val slotW = size.width / count.toFloat()
                 val frac = effectivePos - floor(effectivePos)
-                val liquidStretch = if (reducedMotion) 0f else sin(frac * PI.toFloat()).coerceAtLeast(0f)
-                val pillW = (slotW * (0.92f + liquidStretch * 0.24f)).coerceAtMost(size.width)
-                val pillH = size.height * (1f - liquidStretch * 0.08f)
+                val stretch = if (reducedMotion) 0f else sin(frac * PI.toFloat()).coerceAtLeast(0f)
+                val pillW = (slotW * (0.86f + stretch * 0.14f)).coerceAtMost(size.width)
+                val pillH = size.height
                 val centerX = (effectivePos + 0.5f) * slotW
                 val left = (centerX - pillW / 2f).coerceIn(0f, (size.width - pillW).coerceAtLeast(0f))
-                val top = (size.height - pillH) / 2f
-                val cr = CornerRadius(22.dp.toPx(), 22.dp.toPx())
+                val cr = CornerRadius(pillH / 2f, pillH / 2f)
 
-                if (isWaterRipple) {
-                    // Apple iOS 26 3D Morphing Optical Liquid Glass Lens Bubble
-                    val lensW = (slotW * (0.96f + liquidStretch * 0.30f)).coerceAtMost(size.width)
-                    val lensH = size.height * (1f - liquidStretch * 0.05f)
-                    val lensLeft = (centerX - lensW / 2f).coerceIn(0f, (size.width - lensW).coerceAtLeast(0f))
-                    val lensTop = (size.height - lensH) / 2f
-                    val lensCr = CornerRadius(24.dp.toPx(), 24.dp.toPx())
-
-                    // Luminous underwater caustic glow beneath the glass bubble
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                glass.accentPrimary.copy(alpha = 0.34f),
-                                glass.accentSecondary.copy(alpha = 0.14f),
-                                Color.Transparent
-                            ),
-                            center = Offset(lensLeft + lensW * 0.5f, lensTop + lensH * 0.62f),
-                            radius = lensW * 0.78f
-                        ),
-                        topLeft = Offset(lensLeft, lensTop),
-                        size = Size(lensW, lensH),
-                        cornerRadius = lensCr
-                    )
-
-                    // Crystal-clear optical glass dome fill
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.30f),
-                                glass.accentPrimary.copy(alpha = 0.18f),
-                                Color.White.copy(alpha = 0.08f)
-                            ),
-                            startY = lensTop,
-                            endY = lensTop + lensH
-                        ),
-                        topLeft = Offset(lensLeft, lensTop),
-                        size = Size(lensW, lensH),
-                        cornerRadius = lensCr
-                    )
-
-                    // Crisp curved upper optical specular reflection dome
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.58f), Color.Transparent),
-                            startY = lensTop,
-                            endY = lensTop + lensH * 0.38f
-                        ),
-                        topLeft = Offset(lensLeft + 3f, lensTop + 1.5f),
-                        size = Size((lensW - 6f).coerceAtLeast(0f), lensH * 0.38f),
-                        cornerRadius = lensCr
-                    )
-
-                    // Bottom optical bounce caustic line inside lens
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                glass.accentPrimary.copy(alpha = 0.65f),
-                                Color.White.copy(alpha = 0.62f),
-                                glass.accentSecondary.copy(alpha = 0.45f),
-                                Color.Transparent
-                            )
-                        ),
-                        start = Offset(lensLeft + 16.dp.toPx(), lensTop + lensH - 1.5f),
-                        end = Offset((lensLeft + lensW - 16.dp.toPx()).coerceAtLeast(lensLeft + 16.dp.toPx()), lensTop + lensH - 1.5f),
-                        strokeWidth = 2.0f
-                    )
-
-                    // Prismatic chromatic edge refraction rim (pure white -> cyan -> violet -> silver)
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.90f),
-                                glass.accentPrimary.copy(alpha = 0.72f),
-                                glass.accentSecondary.copy(alpha = 0.54f),
-                                Color.White.copy(alpha = 0.68f)
-                            ),
-                            start = Offset(lensLeft, lensTop),
-                            end = Offset(lensLeft + lensW, lensTop + lensH)
-                        ),
-                        topLeft = Offset(lensLeft, lensTop),
-                        size = Size(lensW, lensH),
-                        cornerRadius = lensCr,
-                        style = Stroke(width = 1.35.dp.toPx())
-                    )
-                } else if (isEmeraldAurora) {
-                    // Exact Reference Image 01 active nav pill: dark glass with warm champagne-gold bottom glow bar
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                CourseHubPalette.EmeraldCardTopLeft.copy(alpha = 0.72f),
-                                CourseHubPalette.EmeraldAmberBronze.copy(alpha = 0.42f)
-                            ),
-                            startY = top,
-                            endY = top + pillH
-                        ),
-                        topLeft = Offset(left, top),
-                        size = Size(pillW, pillH),
-                        cornerRadius = cr
-                    )
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                CourseHubPalette.EmeraldChampagne.copy(alpha = 0.56f),
-                                CourseHubPalette.EmeraldMidTeal.copy(alpha = 0.35f),
-                                CourseHubPalette.EmeraldGoldBorder.copy(alpha = 0.64f)
-                            ),
-                            start = Offset(left, top),
-                            end = Offset(left + pillW, top + pillH)
-                        ),
-                        topLeft = Offset(left, top),
-                        size = Size(pillW, pillH),
-                        cornerRadius = cr,
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-                    val barW = (pillW * 0.44f).coerceAtLeast(18.dp.toPx())
-                    val barLeft = left + (pillW - barW) / 2f
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                CourseHubPalette.EmeraldChampagne,
-                                CourseHubPalette.EmeraldActiveGold,
-                                Color.Transparent
-                            )
-                        ),
-                        start = Offset(barLeft, top + pillH - 2.dp.toPx()),
-                        end = Offset(barLeft + barW, top + pillH - 2.dp.toPx()),
-                        strokeWidth = 2.6.dp.toPx()
-                    )
-                } else {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                glass.accentPrimary.copy(alpha = if (glass.isDark) 0.34f else 0.26f),
-                                CourseHubPalette.AuroraIndigo.copy(alpha = if (glass.isDark) 0.44f else 0.22f)
-                            ),
-                            startY = top,
-                            endY = top + pillH
-                        ),
-                        topLeft = Offset(left, top),
-                        size = Size(pillW, pillH),
-                        cornerRadius = cr
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
-                            startY = top,
-                            endY = top + pillH * 0.5f
-                        ),
-                        topLeft = Offset(left + 2f, top + 1f),
-                        size = Size((pillW - 4f).coerceAtLeast(0f), pillH * 0.5f),
-                        cornerRadius = cr
-                    )
-                    drawRoundRect(
-                        color = glass.accentPrimary.copy(alpha = 0.62f),
-                        topLeft = Offset(left, top),
-                        size = Size(pillW, pillH),
-                        cornerRadius = cr,
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-                }
+                drawRoundRect(
+                    color = if (glass.isDark) CourseHubPalette.SageActivePill else glass.accentPrimary.copy(alpha = 0.16f),
+                    topLeft = Offset(left, 0f),
+                    size = Size(pillW, pillH),
+                    cornerRadius = cr
+                )
             }
 
             Row(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
             ) {
                 items.forEachIndexed { index, item ->
                     val selected = index == selectedIndex
                     val iconTint by animateColorAsState(
-                        targetValue = if (selected) (if (isEmeraldAurora) CourseHubPalette.EmeraldActiveGold else glass.accentPrimary) else glass.textSecondary,
-                        animationSpec = if (reducedMotion) snap() else tween(220),
+                        targetValue = if (selected) glass.textPrimary else glass.textSecondary.copy(alpha = 0.85f),
+                        animationSpec = if (reducedMotion) snap() else tween(200),
                         label = "navTint"
-                    )
-                    val bounceScale by animateFloatAsState(
-                        targetValue = if (selected && !reducedMotion) 1.14f else 1f,
-                        animationSpec = if (reducedMotion) snap() else spring(
-                            stiffness = Spring.StiffnessMedium,
-                            dampingRatio = Spring.DampingRatioMediumBouncy
-                        ),
-                        label = "navBounce"
                     )
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(22.dp))
+                            .fillMaxHeight()
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
                                 triggerHaptic(HapticFeedbackType.TextHandleMove)
-                                if (!selected) {
-                                    onSelectIndex(index)
-                                }
+                                if (!selected) onSelectIndex(index)
                             }
-                            .padding(vertical = 8.dp, horizontal = 4.dp)
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = iconTint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (item.badgeCount > 0) {
                             Box(
-                                modifier = Modifier.graphicsLayer {
-                                    if (!reducedMotion) {
-                                        scaleX = bounceScale
-                                        scaleY = bounceScale
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = item.label,
-                                    tint = iconTint,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                                if (item.badgeCount > 0) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(15.dp)
-                                            .clip(CircleShape)
-                                            .background(CourseHubPalette.AuroraCoral)
-                                    ) {
-                                        Text(
-                                            text = if (item.badgeCount > 9) "9+" else "${item.badgeCount}",
-                                            color = Color.White,
-                                            fontSize = 8.5.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = item.label,
-                                color = iconTint,
-                                fontSize = 10.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 8.dp, end = 12.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(CourseHubPalette.SageSoft)
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Separate round frosted glass button beside the bar (Student -> Message Admin | Admin -> Admin Inbox)
+        if (onActionButtonClick != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .background(dockFillColor)
+                    .border(1.dp, dockBorderColor, CircleShape)
+                    .clickable {
+                        triggerHaptic(HapticFeedbackType.TextHandleMove)
+                        onActionButtonClick()
+                    }
+            ) {
+                Icon(
+                    imageVector = actionButtonIcon,
+                    contentDescription = actionButtonDescription,
+                    tint = glass.textPrimary,
+                    modifier = Modifier.size(23.dp)
+                )
+                if (actionBadgeCount > 0) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 10.dp, end = 10.dp)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(CourseHubPalette.SageSoft)
+                    ) {
+                        Text(
+                            text = if (actionBadgeCount > 9) "9+" else "$actionBadgeCount",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = CourseHubPalette.SageBg
+                        )
                     }
                 }
             }

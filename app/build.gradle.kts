@@ -1,3 +1,4 @@
+import java.net.URL
 import java.util.Properties
 
 plugins {
@@ -31,8 +32,8 @@ android {
         applicationId = "com.coursehub.hriddhi.lms"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.9.0"
+        versionCode = 23
+        versionName = "3.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -162,4 +163,39 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.androidx.test.ext)
+}
+
+val fetchPlusJakartaFonts by tasks.registering {
+    doLast {
+        val fontsDir = file("src/main/assets/fonts")
+        fontsDir.mkdirs()
+        val base = "https://raw.githubusercontent.com/google/fonts/main/ofl/plusjakartasans/static"
+        val weights = listOf(
+            "PlusJakartaSans-Regular.ttf",
+            "PlusJakartaSans-Medium.ttf",
+            "PlusJakartaSans-SemiBold.ttf",
+            "PlusJakartaSans-Bold.ttf",
+            "PlusJakartaSans-ExtraBold.ttf"
+        )
+        for (fileName in weights) {
+            val outFile = File(fontsDir, fileName)
+            if (outFile.exists() && outFile.length() > 10_000L) continue
+            runCatching {
+                val conn = URL("$base/$fileName").openConnection().apply {
+                    connectTimeout = 8_000
+                    readTimeout = 15_000
+                }
+                conn.getInputStream().use { input ->
+                    outFile.outputStream().use { output -> input.copyTo(output) }
+                }
+            }.onFailure {
+                if (outFile.exists() && outFile.length() < 10_000L) outFile.delete()
+                logger.lifecycle("Plus Jakarta Sans font download skipped ($fileName): ${it.message}")
+            }
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(fetchPlusJakartaFonts)
 }

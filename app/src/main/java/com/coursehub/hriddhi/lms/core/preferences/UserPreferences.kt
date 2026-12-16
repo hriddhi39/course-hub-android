@@ -25,6 +25,11 @@ enum class GlassAccentTint(val wire: String, val label: String) {
 }
 
 enum class GlassUiStyle(val wire: String, val label: String, val subtitle: String) {
+    SAGE_FROSTED(
+        "sage_frosted",
+        "Sage Frosted Glass",
+        "Default • Calm iPhone Frosted Glass & Soft Sage"
+    ),
     EMERALD_AURORA(
         "emerald_aurora",
         "Emerald Aurora Glass",
@@ -33,7 +38,7 @@ enum class GlassUiStyle(val wire: String, val label: String, val subtitle: Strin
     DARK_LIQUID_FLUID(
         "dark_liquid_fluid",
         "Dark Liquid Fluid Glass",
-        "Default • Double-Layer Frosted Glass + Fluid Sunset Glow"
+        "Double-Layer Frosted Glass + Fluid Sunset Glow"
     ),
     WATER_RIPPLE(
         "water_ripple",
@@ -48,7 +53,7 @@ enum class GlassUiStyle(val wire: String, val label: String, val subtitle: Strin
 
     companion object {
         fun fromWire(wire: String?): GlassUiStyle =
-            entries.firstOrNull { it.wire.equals(wire, ignoreCase = true) } ?: DARK_LIQUID_FLUID
+            entries.firstOrNull { it.wire.equals(wire, ignoreCase = true) } ?: SAGE_FROSTED
     }
 }
 
@@ -58,7 +63,7 @@ data class AppPreferencesState(
     val hapticsEnabled: Boolean = true,
     val privacyBlurEnabled: Boolean = false,
     val accentTint: String = GlassAccentTint.AURORA_AQUA.wire,
-    val uiStyle: String = GlassUiStyle.DARK_LIQUID_FLUID.wire,
+    val uiStyle: String = GlassUiStyle.SAGE_FROSTED.wire,
     val waterQuality: String = "auto",
     val pushMessagesEnabled: Boolean = true,
     val pushAnnouncementsEnabled: Boolean = true,

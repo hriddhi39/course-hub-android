@@ -4,18 +4,14 @@ import android.net.Uri
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.ui.graphics.graphicsLayer
-import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
-import kotlin.math.absoluteValue
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -29,6 +25,7 @@ import com.coursehub.hriddhi.lms.core.designsystem.*
 import com.coursehub.hriddhi.lms.core.network.ConnectivityMonitor
 import com.coursehub.hriddhi.lms.core.preferences.AppPreferencesState
 import com.coursehub.hriddhi.lms.core.preferences.UserPreferences
+import com.coursehub.hriddhi.lms.core.security.SecureScreenEffect
 import com.coursehub.hriddhi.lms.data.repository.AdminRepository
 import com.coursehub.hriddhi.lms.data.repository.AuthRepository
 import com.coursehub.hriddhi.lms.data.repository.ChatRepository
@@ -41,11 +38,7 @@ import com.coursehub.hriddhi.lms.feature.chat.DirectChatScreen
 import com.coursehub.hriddhi.lms.feature.documents.DocumentsVaultScreen
 import com.coursehub.hriddhi.lms.feature.documents.ProtectedDocumentViewerScreen
 import com.coursehub.hriddhi.lms.feature.notifications.NotificationsScreen
-import com.coursehub.hriddhi.lms.feature.settings.AppUpdateDialog
-import com.coursehub.hriddhi.lms.feature.settings.MandatoryUpdateBlockingScreen
-import com.coursehub.hriddhi.lms.feature.settings.PersistentUpdateBar
-import com.coursehub.hriddhi.lms.feature.settings.SettingsScreen
-import com.coursehub.hriddhi.lms.feature.settings.SettingsViewModel
+import com.coursehub.hriddhi.lms.feature.settings.*
 import com.coursehub.hriddhi.lms.feature.student.CourseDetailAndClassroomScreen
 import com.coursehub.hriddhi.lms.feature.student.MarketplaceScreen
 import com.coursehub.hriddhi.lms.feature.student.MyCoursesScreen
@@ -57,6 +50,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.math.absoluteValue
 
 @HiltViewModel
 class AppRootViewModel @Inject constructor(
@@ -80,6 +74,9 @@ class AppRootViewModel @Inject constructor(
         .map { list -> list.sumOf { it.unreadByAdmin } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    @Volatile
+    private var lastForegroundPingMs: Long = 0L
+
     init {
         viewModelScope.launch { authRepository.bootstrapSession() }
     }
@@ -90,21 +87,40 @@ class AppRootViewModel @Inject constructor(
         }
     }
 
-    fun onAppForegrounded(isInitialLogin: Boolean = false) {
+    /**
+     * Egress-optimized foreground resume handler:
+     * - Throttles presence & session verification pings to >= 2 minutes
+     * - Throttles dashboard catalog sync to >= 5 minutes (Pull-to-Refresh / Manual Refresh always refreshes immediately)
+     */
+    fun onAppForegrounded(forceInitialSync: Boolean = false) {
         val active = session.value ?: return
         val uid = active.userId
-        viewModelScope.launch {
-            presenceRepository.markOnline(uid, isLogin = isInitialLogin)
-            if (active.isAdmin) {
-                adminRepository.sendStaffPresenceHeartbeat(activeRoute = "Android App")
-            }
-            if (!isInitialLogin) {
-                authRepository.verifySingleDeviceSessionNow()
+        val now = System.currentTimeMillis()
+        val shouldPing = forceInitialSync || (now - lastForegroundPingMs >= 120_000L)
+
+        if (shouldPing) {
+            lastForegroundPingMs = now
+            viewModelScope.launch {
+                presenceRepository.markOnline(uid, isLogin = false)
+                if (active.isAdmin) {
+                    adminRepository.sendStaffPresenceHeartbeat(activeRoute = "Android App")
+                }
+                if (!forceInitialSync) {
+                    authRepository.verifySingleDeviceSessionNow()
+                }
             }
         }
-        studentRepository.syncNow(uid)
+        if (forceInitialSync) {
+            studentRepository.syncNow(uid)
+        } else {
+            studentRepository.syncIfStale(uid, minIntervalMs = 5 * 60_000L)
+        }
     }
 
+    /**
+     * Low-egress 3-minute foreground presence heartbeat (replaces 35-second polling).
+     * Realtime security channel handles instant session displacement without redundant polling.
+     */
     fun sendPresenceHeartbeat() {
         val active = session.value ?: return
         val uid = active.userId
@@ -113,7 +129,6 @@ class AppRootViewModel @Inject constructor(
             if (active.isAdmin) {
                 adminRepository.sendStaffPresenceHeartbeat(activeRoute = "Android App")
             }
-            authRepository.verifySingleDeviceSessionNow()
         }
     }
 
@@ -138,9 +153,14 @@ object Routes {
     const val DOCUMENTS = "documents"
     const val CHAT = "chat"
     const val ADMIN = "admin"
+    const val ADMIN_INBOX = "admin_inbox"
     const val ADMIN_COURSE_CURRICULUM = "admin_course/{courseId}"
     const val SUPER_ADMIN = "super_admin"
     const val SETTINGS = "settings"
+    const val SETTINGS_PROFILE = "settings_profile"
+    const val SETTINGS_ROLES = "settings_roles"
+    const val SETTINGS_APPEARANCE = "settings_appearance"
+    const val SETTINGS_THEME_STYLE = "settings_theme_style"
     const val NOTIFICATIONS = "notifications"
     const val COURSE_DETAIL = "course/{courseId}?lessonId={lessonId}"
     const val DOC_VIEWER = "doc/{docId}"
@@ -168,7 +188,7 @@ fun CourseHubAppRoot(
     var activeToast by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var requestedAdminTab by remember { mutableStateOf("Analytics") }
 
-    // Battery-friendly Live Presence Lifecycle + 35-second Heartbeat
+    // Low-Egress Lifecycle Presence + 3-Minute Heartbeat (180s)
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
 
@@ -177,7 +197,7 @@ fun CourseHubAppRoot(
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     isAppInForeground = true
-                    rootViewModel.onAppForegrounded(isInitialLogin = false)
+                    rootViewModel.onAppForegrounded(forceInitialSync = false)
                     settingsViewModel.checkForUpdates(silentIfUpToDate = true)
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -194,19 +214,18 @@ fun CourseHubAppRoot(
     }
 
     LaunchedEffect(session?.userId, isAppInForeground) {
-        val uid = session?.userId ?: return@LaunchedEffect
+        if (session?.userId == null) return@LaunchedEffect
         if (isAppInForeground) {
-            // Never overwrite last_login_at on app resume; genuine logins are recorded in AuthRepository.signIn()
-            rootViewModel.onAppForegrounded(isInitialLogin = false)
+            rootViewModel.onAppForegrounded(forceInitialSync = true)
             while (isActive && isAppInForeground) {
-                delay(35_000L)
+                delay(180_000L) // 3-minute calm heartbeat (saves >80% Supabase egress & log ingestion)
                 rootViewModel.sendPresenceHeartbeat()
             }
         }
     }
 
     LaunchedEffect(session?.userId, isOnline) {
-        if (isOnline) {
+        if (isOnline && session?.userId != null) {
             settingsViewModel.checkForUpdates(silentIfUpToDate = true)
         }
     }
@@ -229,9 +248,6 @@ fun CourseHubAppRoot(
         waterQuality = prefs.waterQuality,
         isAppInForeground = isAppInForeground
     ) {
-        // Strict global Privacy Display (FLAG_SECURE):
-        // ONLY staff roles (Super Admin, Admin, Course Manager, Moderator, Support Staff) are exempt.
-        // All students & unauthenticated screens are permanently protected against screenshots & screen recording.
         SecureScreenEffect(enabled = session?.isAdmin != true)
 
         when {
@@ -289,24 +305,24 @@ fun CourseHubAppRoot(
                     }
                 }
 
-                val bottomItems = remember(activeSession.roles, unreadAdminChats) {
-                    buildList {
-                        add(GlassNavItem(Routes.DASHBOARD, "Home", Icons.Rounded.SpaceDashboard))
-                        add(GlassNavItem(Routes.MARKETPLACE, "Courses", Icons.Rounded.Explore))
-                        add(GlassNavItem(Routes.DOCUMENTS, "Vault", Icons.Rounded.Description))
-                        if (activeSession.isAdmin) {
-                            val panelLabel = if (activeSession.isFullAdmin) "Admin" else "Staff"
-                            val inboxBadge = if (activeSession.canAccessInbox) unreadAdminChats else 0
-                            add(GlassNavItem(Routes.ADMIN, panelLabel, Icons.Rounded.AdminPanelSettings, badgeCount = inboxBadge))
-                        } else {
-                            add(GlassNavItem(Routes.CHAT, "Chat", Icons.Rounded.ChatBubble))
-                        }
-                        add(GlassNavItem(Routes.SETTINGS, "Settings", Icons.Rounded.Tune))
-                    }
+                // Exact 4-tab frosted floating pill matching screenshots: Home, Courses, Vault, Settings
+                val bottomItems = remember {
+                    listOf(
+                        GlassNavItem(Routes.DASHBOARD, "Home", LucideIcons.House),
+                        GlassNavItem(Routes.MARKETPLACE, "Courses", LucideIcons.Compass),
+                        GlassNavItem(Routes.DOCUMENTS, "Vault", LucideIcons.FileText),
+                        GlassNavItem(Routes.SETTINGS, "Settings", LucideIcons.SlidersHorizontal)
+                    )
                 }
 
                 val pagerState = rememberPagerState(initialPage = 0, pageCount = { bottomItems.size })
-                val showBottomBar = currentRoute == Routes.MAIN_TABS
+                val settingsSubRoutes = setOf(
+                    Routes.SETTINGS_PROFILE,
+                    Routes.SETTINGS_ROLES,
+                    Routes.SETTINGS_APPEARANCE,
+                    Routes.SETTINGS_THEME_STYLE
+                )
+                val showBottomBar = currentRoute == Routes.MAIN_TABS || currentRoute in settingsSubRoutes
 
                 fun jumpToTab(index: Int) {
                     coroutineScope.launch {
@@ -328,6 +344,15 @@ fun CourseHubAppRoot(
                     navController.navigate("course/$courseId?lessonId=$encodedLesson")
                 }
 
+                fun openFloatingChatAction() {
+                    if (activeSession.canAccessInbox) {
+                        requestedAdminTab = "Inbox"
+                        navController.navigate(Routes.ADMIN_INBOX)
+                    } else {
+                        navController.navigate(Routes.CHAT)
+                    }
+                }
+
                 val isVideoClassroomRoute = currentRoute?.startsWith("course/") == true
                 LiquidAmbientBackground(allowShaderDisplacement = !isVideoClassroomRoute) {
                     Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -340,25 +365,22 @@ fun CourseHubAppRoot(
                                 startDestination = Routes.MAIN_TABS,
                                 enterTransition = {
                                     if (reducedNav) EnterTransition.None
-                                    else fadeIn(CourseHubMotion.pageEnterTween(280)) +
-                                        slideInHorizontally(CourseHubMotion.pageEnterTween(340)) { it / 7 } +
-                                        scaleIn(CourseHubMotion.pageEnterTween(340), initialScale = 0.968f)
+                                    else fadeIn(CourseHubMotion.pageEnterTween(260)) +
+                                        slideInHorizontally(CourseHubMotion.pageEnterTween(320)) { it / 8 }
                                 },
                                 exitTransition = {
                                     if (reducedNav) ExitTransition.None
-                                    else fadeOut(CourseHubMotion.pageExitTween(220)) +
-                                        scaleOut(CourseHubMotion.pageExitTween(260), targetScale = 0.972f)
+                                    else fadeOut(CourseHubMotion.pageExitTween(200))
                                 },
                                 popEnterTransition = {
                                     if (reducedNav) EnterTransition.None
-                                    else fadeIn(CourseHubMotion.pageEnterTween(260)) +
-                                        slideInHorizontally(CourseHubMotion.pageEnterTween(320)) { -it / 9 } +
-                                        scaleIn(CourseHubMotion.pageEnterTween(320), initialScale = 0.972f)
+                                    else fadeIn(CourseHubMotion.pageEnterTween(240)) +
+                                        slideInHorizontally(CourseHubMotion.pageEnterTween(300)) { -it / 10 }
                                 },
                                 popExitTransition = {
                                     if (reducedNav) ExitTransition.None
-                                    else fadeOut(CourseHubMotion.pageExitTween(200)) +
-                                        slideOutHorizontally(CourseHubMotion.pageExitTween(280)) { it / 7 }
+                                    else fadeOut(CourseHubMotion.pageExitTween(180)) +
+                                        slideOutHorizontally(CourseHubMotion.pageExitTween(260)) { it / 8 }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -374,56 +396,93 @@ fun CourseHubAppRoot(
                                                 .graphicsLayer {
                                                     val pageDist = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                                                         .absoluteValue.coerceIn(0f, 1f)
-                                                    val s = 1f - (0.03f * pageDist)
+                                                    val s = 1f - (0.025f * pageDist)
                                                     scaleX = s
                                                     scaleY = s
-                                                    alpha = 1f - (0.18f * pageDist)
+                                                    alpha = 1f - (0.14f * pageDist)
                                                 }
                                         ) {
-                                        when (page) {
-                                            0 -> StudentDashboardScreen(
-                                                onOpenCourse = { id, lessonId -> openStudentCourse(id, lessonId) },
-                                                onOpenMarketplace = { jumpToTab(1) },
-                                                onOpenMyCourses = { navController.navigate(Routes.MY_COURSES) },
-                                                onOpenDocuments = { jumpToTab(2) },
-                                                onOpenChat = {
-                                                    if (activeSession.isAdmin) navController.navigate(Routes.CHAT)
-                                                    else jumpToTab(3)
-                                                },
-                                                onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
-                                                onOpenAdmin = { if (activeSession.isAdmin) jumpToTab(3) },
-                                                onTogglePrivacyBlur = rootViewModel::togglePrivacyBlur
-                                            )
-                                            1 -> MarketplaceScreen(
-                                                onOpenCourseDetail = { id -> openStudentCourse(id, null) }
-                                            )
-                                            2 -> DocumentsVaultScreen(
-                                                onOpenViewer = { docId -> navController.navigate("doc/$docId") }
-                                            )
-                                            3 -> {
-                                                if (activeSession.isAdmin) {
-                                                    AdminControlCenterScreen(
-                                                        initialTab = requestedAdminTab,
-                                                        onOpenConversation = { convId, name ->
-                                                            navController.navigate("conversation/$convId/${Uri.encode(name)}")
-                                                        },
-                                                        onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN) },
-                                                        onOpenCourseCurriculum = { cid ->
-                                                            navController.navigate("admin_course/$cid")
-                                                        },
-                                                        onTogglePrivacyBlur = rootViewModel::togglePrivacyBlur
-                                                    )
-                                                } else {
-                                                    DirectChatScreen(
-                                                        explicitConversationId = null,
-                                                        peerTitle = "Course Hub Admin"
-                                                    )
-                                                }
+                                            when (page) {
+                                                0 -> StudentDashboardScreen(
+                                                    onOpenCourse = { id, lessonId -> openStudentCourse(id, lessonId) },
+                                                    onOpenMarketplace = { jumpToTab(1) },
+                                                    onOpenMyCourses = { navController.navigate(Routes.MY_COURSES) },
+                                                    onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) }
+                                                )
+                                                1 -> MarketplaceScreen(
+                                                    onOpenCourseDetail = { id -> openStudentCourse(id, null) },
+                                                    onOpenBookmarkedLesson = { cid, lid -> openStudentCourse(cid, lid) }
+                                                )
+                                                2 -> DocumentsVaultScreen(
+                                                    onOpenViewer = { docId -> navController.navigate("doc/$docId") }
+                                                )
+                                                3 -> SettingsScreen(
+                                                    onOpenProfile = { navController.navigate(Routes.SETTINGS_PROFILE) },
+                                                    onOpenRoles = { navController.navigate(Routes.SETTINGS_ROLES) },
+                                                    onOpenAppearance = { navController.navigate(Routes.SETTINGS_APPEARANCE) },
+                                                    viewModel = settingsViewModel
+                                                )
                                             }
-                                            4 -> SettingsScreen(viewModel = settingsViewModel)
-                                        }
                                         }
                                     }
+                                }
+
+                                composable(Routes.SETTINGS_PROFILE) {
+                                    ProfileEditScreen(
+                                        onBack = { navController.popBackStack() },
+                                        viewModel = settingsViewModel
+                                    )
+                                }
+                                composable(Routes.SETTINGS_ROLES) {
+                                    RolesScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onOpenAdminPage = {
+                                            requestedAdminTab = "Analytics"
+                                            navController.navigate(Routes.ADMIN)
+                                        },
+                                        viewModel = settingsViewModel
+                                    )
+                                }
+                                composable(Routes.SETTINGS_APPEARANCE) {
+                                    AppearanceAndFeedbackScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onOpenThemeStyle = { navController.navigate(Routes.SETTINGS_THEME_STYLE) },
+                                        viewModel = settingsViewModel
+                                    )
+                                }
+                                composable(Routes.SETTINGS_THEME_STYLE) {
+                                    ThemeStylePickerScreen(
+                                        onBack = { navController.popBackStack() },
+                                        viewModel = settingsViewModel
+                                    )
+                                }
+
+                                // Admin Control Center (UNTOUCHED AdminScreens.kt!)
+                                composable(Routes.ADMIN) {
+                                    AdminControlCenterScreen(
+                                        initialTab = requestedAdminTab,
+                                        onOpenConversation = { convId, name ->
+                                            navController.navigate("conversation/$convId/${Uri.encode(name)}")
+                                        },
+                                        onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN) },
+                                        onOpenCourseCurriculum = { cid ->
+                                            navController.navigate("admin_course/$cid")
+                                        },
+                                        onTogglePrivacyBlur = rootViewModel::togglePrivacyBlur
+                                    )
+                                }
+                                composable(Routes.ADMIN_INBOX) {
+                                    AdminControlCenterScreen(
+                                        initialTab = "Inbox",
+                                        onOpenConversation = { convId, name ->
+                                            navController.navigate("conversation/$convId/${Uri.encode(name)}")
+                                        },
+                                        onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN) },
+                                        onOpenCourseCurriculum = { cid ->
+                                            navController.navigate("admin_course/$cid")
+                                        },
+                                        onTogglePrivacyBlur = rootViewModel::togglePrivacyBlur
+                                    )
                                 }
 
                                 composable(Routes.MY_COURSES) {
@@ -455,7 +514,7 @@ fun CourseHubAppRoot(
                                         onOpenAdminTab = { tabName ->
                                             requestedAdminTab = tabName
                                             navController.popBackStack()
-                                            jumpToTab(3)
+                                            navController.navigate(Routes.ADMIN)
                                         }
                                     )
                                 }
@@ -480,12 +539,8 @@ fun CourseHubAppRoot(
                                                     jumpToTab(2)
                                                 }
                                                 notifType.contains("message") || notifType.contains("reply") || notifType.contains("chat") || link.contains("/chat", ignoreCase = true) || link.contains("/messages", ignoreCase = true) -> {
-                                                    if (activeSession.canAccessInbox) {
-                                                        requestedAdminTab = "Inbox"
-                                                        jumpToTab(3)
-                                                    } else {
-                                                        jumpToTab(3)
-                                                    }
+                                                    navController.popBackStack()
+                                                    openFloatingChatAction()
                                                 }
                                                 notifType.contains("enrollment") -> {
                                                     navController.popBackStack()
@@ -547,13 +602,22 @@ fun CourseHubAppRoot(
                         }
 
                         if (showBottomBar) {
-                            val liveOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                .coerceIn(0f, (bottomItems.size - 1).toFloat())
+                            val selectedBarIndex = if (currentRoute in settingsSubRoutes) 3 else pagerState.currentPage
+                            val liveOffset = if (currentRoute in settingsSubRoutes) {
+                                3f
+                            } else {
+                                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                    .coerceIn(0f, (bottomItems.size - 1).toFloat())
+                            }
                             GlassFloatingNavBar(
                                 items = bottomItems,
-                                selectedIndex = pagerState.currentPage,
+                                selectedIndex = selectedBarIndex,
                                 onSelectIndex = { idx -> jumpToTab(idx) },
                                 pageOffset = liveOffset,
+                                onActionButtonClick = { openFloatingChatAction() },
+                                actionButtonIcon = LucideIcons.MessageCircle,
+                                actionButtonDescription = if (activeSession.canAccessInbox) "Admin Inbox" else "Message Admin",
+                                actionBadgeCount = if (activeSession.canAccessInbox) unreadAdminChats else 0,
                                 modifier = Modifier.align(Alignment.BottomCenter)
                             )
                         }

@@ -282,15 +282,20 @@ fun DirectChatScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = glass.textPrimary)
-                }
+                SageRoundIconButton(
+                    icon = LucideIcons.ChevronLeft,
+                    contentDescription = "Back",
+                    onClick = onBack,
+                    size = 44.dp,
+                    iconSize = 20.dp
+                )
+                Spacer(Modifier.width(10.dp))
             }
-            PrismaticAvatarRing(initials = peerTitle, size = 38.dp)
+            SageInitialsAvatar(initials = peerTitle, size = 40.dp, cornerRadius = 12.dp)
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(peerTitle, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
-                Text("Real-time encrypted channel", fontSize = 11.sp, color = CourseHubPalette.AuroraLime)
+                Text("Real-time encrypted channel", fontSize = 11.5.sp, color = CourseHubPalette.SageSoft)
             }
             if (session?.isFullAdmin == true) {
                 IconButton(
@@ -363,12 +368,12 @@ fun DirectChatScreen(
                                 )
                             )
                             .background(
-                                if (isMine) CourseHubPalette.AuroraIndigo.copy(alpha = 0.34f)
-                                else glass.elevatedSurface
+                                if (isMine) CourseHubPalette.SageSurface
+                                else CourseHubPalette.SageCardFill
                             )
                             .border(
                                 1.dp,
-                                if (isMine) CourseHubPalette.AuroraAqua.copy(alpha = 0.45f)
+                                if (isMine) CourseHubPalette.SageSoft.copy(alpha = 0.35f)
                                 else glass.glassBorder,
                                 RoundedCornerShape(20.dp)
                             )
@@ -460,11 +465,11 @@ fun DirectChatScreen(
             IconButton(
                 onClick = { viewModel.sendText() },
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(CourseHubPalette.AuroraAqua)
+                    .background(CourseHubPalette.SageSoft)
             ) {
-                Icon(Icons.Rounded.Send, contentDescription = "Send", tint = CourseHubPalette.Obsidian950)
+                Icon(LucideIcons.Send, contentDescription = "Send", tint = CourseHubPalette.SageBg, modifier = Modifier.size(20.dp))
             }
         }
     }
