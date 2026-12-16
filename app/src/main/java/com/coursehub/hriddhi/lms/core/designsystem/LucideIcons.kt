@@ -41,8 +41,8 @@ object LucideIcons {
     private fun ImageVector.Builder.circleStroke(cx: Float, cy: Float, r: Float) {
         strokePath {
             moveTo(cx + r, cy)
-            arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = false, dx1 = -2f * r, dy1 = 0f)
-            arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = false, dx1 = 2f * r, dy1 = 0f)
+            arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = false, x1 = cx - r, y1 = cy)
+            arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = false, x1 = cx + r, y1 = cy)
         }
     }
 

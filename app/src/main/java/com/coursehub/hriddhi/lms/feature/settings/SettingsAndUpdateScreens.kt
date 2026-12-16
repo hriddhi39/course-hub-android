@@ -1024,7 +1024,7 @@ fun AppUpdateDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(update.releaseTitle, style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
+                Text("Course Hub v${update.versionName} (Build ${update.versionCode})", style = MaterialTheme.typography.titleMedium, color = glass.textPrimary)
                 if (update.isMandatory && !update.mandatoryReason.isNullOrBlank()) {
                     Text(update.mandatoryReason, style = MaterialTheme.typography.bodyMedium, color = CourseHubPalette.SageDangerSoft)
                 }
