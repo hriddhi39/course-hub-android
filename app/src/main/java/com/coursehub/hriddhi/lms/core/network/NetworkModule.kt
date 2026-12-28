@@ -81,8 +81,10 @@ object NetworkModule {
                 request.url.host.equals(apiHost, ignoreCase = true)
 
             val reqBuilder = request.newBuilder()
+                .header("User-Agent", "CourseHub-Android/${AppConfig.versionName}")
                 .header("X-Client-Platform", "android-native")
                 .header("X-App-Version", AppConfig.versionName)
+                .header("X-App-Build", BuildConfig.VERSION_CODE.toString())
 
             if (isBackendApi) {
                 reqBuilder.header("Accept", "application/json")

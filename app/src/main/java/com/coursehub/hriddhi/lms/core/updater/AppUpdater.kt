@@ -10,6 +10,8 @@ import androidx.core.content.FileProvider
 import com.coursehub.hriddhi.lms.BuildConfig
 import com.coursehub.hriddhi.lms.core.config.AppConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -125,7 +127,8 @@ object UpdateVersionComparator {
 @Singleton
 class AppUpdateManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val json: Json
+    private val json: Json,
+    private val supabase: SupabaseClient
 ) {
     // Dedicated clean client so Supabase Bearer tokens are NEVER sent to GitHub API
     private val publicHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -166,11 +169,17 @@ class AppUpdateManager @Inject constructor(
                     error = errorDetail?.takeIf { it.isNotBlank() }
                 )
             )
-            val req = Request.Builder()
+            val token = runCatching { supabase.auth.currentAccessTokenOrNull() }.getOrNull()
+            val reqBuilder = Request.Builder()
                 .url("${base}api/updates/check")
                 .header("User-Agent", "CourseHub-Android/$installedName")
+                .header("X-App-Version", installedName)
+                .header("X-App-Build", installedCode.toString())
                 .post(payload.toRequestBody("application/json".toMediaType()))
-                .build()
+            if (!token.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+            val req = reqBuilder.build()
             publicHttpClient.newCall(req).execute().close()
         }
     }
@@ -185,12 +194,18 @@ class AppUpdateManager @Inject constructor(
         val base = AppConfig.apiBaseUrl
         if (!base.startsWith("https://")) return ServerCheckOutcome.Unavailable
         val url = "${base}api/updates/check?platform=android&currentVersion=${Uri.encode(installedName)}&currentBuild=$installedCode"
-        val req = Request.Builder()
+        val token = runCatching { supabase.auth.currentAccessTokenOrNull() }.getOrNull()
+        val reqBuilder = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
             .header("User-Agent", "CourseHub-Android/$installedName")
+            .header("X-App-Version", installedName)
+            .header("X-App-Build", installedCode.toString())
             .get()
-            .build()
+        if (!token.isNullOrBlank()) {
+            reqBuilder.header("Authorization", "Bearer $token")
+        }
+        val req = reqBuilder.build()
         return runCatching {
             publicHttpClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use ServerCheckOutcome.Unavailable

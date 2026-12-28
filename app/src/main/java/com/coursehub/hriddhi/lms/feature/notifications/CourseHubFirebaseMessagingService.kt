@@ -55,25 +55,39 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
                 return@launch
             }
 
-            val conversationId = data["conversationId"]
-            val studentName = data["studentName"]
+            val conversationId = data["conversationId"] ?: data["conversation_id"]
+            val courseId = data["courseId"] ?: data["course_id"]
+            val lessonId = data["lessonId"] ?: data["lesson_id"]
+            val linkUrl = data["linkUrl"] ?: data["link_url"]
+            val studentName = data["studentName"] ?: data["student_name"]
             val preview = data["preview"]
             val unreadCount = data["unreadCount"]?.toIntOrNull() ?: 1
-            val messageId = data["messageId"]
+            val messageId = data["messageId"] ?: data["message_id"]
 
-            val title = message.notification?.title
-                ?: if (type == "student_message") "New Student Message" else "Course Hub"
-            val body = message.notification?.body
-                ?: if (!studentName.isNullOrBlank() && !preview.isNullOrBlank()) {
-                    "$studentName: $preview"
-                } else {
-                    preview ?: "You have a new update in Course Hub."
-                }
+            val isDirectChat = type == "admin_reply" || type == "student_message" || type == "message"
+            val isAdminReply = type == "admin_reply" || type == "message"
 
-            val channelId = if (type == "student_message") {
+            val title = when {
+                isAdminReply -> "New Admin Message"
+                type == "student_message" -> "New Student Message"
+                else -> message.notification?.title ?: data["title"] ?: "Course Hub"
+            }
+            val body = when {
+                isAdminReply -> "You have a new message from Admin. Open Course Hub to read."
+                type == "student_message" -> "You have a new student message. Open Course Hub to read."
+                else -> message.notification?.body
+                    ?: data["body"]
+                    ?: if (!studentName.isNullOrBlank() && !preview.isNullOrBlank()) {
+                        "$studentName: $preview"
+                    } else {
+                        preview ?: "You have a new update in Course Hub."
+                    }
+            }
+
+            val channelId = if (type == "student_message" || type == "enrollment_request" || type == "staff_alert") {
                 CHANNEL_ADMIN_MESSAGES
             } else {
-                CHANNEL_STUDENT_UPDATES
+                CHANNEL_STUDENT_UPDATES_HIGH
             }
 
             showSystemNotification(
@@ -81,9 +95,14 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
                 channelId = channelId,
                 title = title,
                 body = body,
+                notificationType = type,
+                linkUrl = linkUrl,
+                courseId = courseId,
+                lessonId = lessonId,
                 conversationId = conversationId,
                 studentName = studentName,
                 unreadCount = unreadCount,
+                isPrivateChat = isDirectChat,
                 dedupTag = messageId ?: conversationId ?: System.currentTimeMillis().toString()
             )
         }
@@ -91,7 +110,12 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
 
     companion object {
         const val CHANNEL_ADMIN_MESSAGES = "admin_student_messages"
-        const val CHANNEL_STUDENT_UPDATES = "student_updates"
+        const val CHANNEL_STUDENT_UPDATES_HIGH = "student_updates_high"
+        const val CHANNEL_STUDENT_UPDATES = CHANNEL_STUDENT_UPDATES_HIGH
+        const val EXTRA_NOTIFICATION_TYPE = "extra_notification_type"
+        const val EXTRA_LINK_URL = "extra_link_url"
+        const val EXTRA_COURSE_ID = "extra_course_id"
+        const val EXTRA_LESSON_ID = "extra_lesson_id"
         const val EXTRA_CONVERSATION_ID = "extra_conversation_id"
         const val EXTRA_PEER_NAME = "extra_peer_name"
 
@@ -101,20 +125,23 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
 
                 val adminChannel = NotificationChannel(
                     CHANNEL_ADMIN_MESSAGES,
-                    "Student Messages (Admin Alerts)",
+                    "Student Messages & Staff Alerts",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Instant alerts whenever a student sends a direct message."
+                    description = "Instant heads-up alerts for student messages, enrollment requests, and staff alerts."
                     enableVibration(true)
+                    enableLights(true)
                     setShowBadge(true)
                 }
 
                 val updatesChannel = NotificationChannel(
-                    CHANNEL_STUDENT_UPDATES,
+                    CHANNEL_STUDENT_UPDATES_HIGH,
                     "Course & Admin Updates",
-                    NotificationManager.IMPORTANCE_DEFAULT
+                    NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Enrollment unlocks, announcements, and admin replies."
+                    description = "High-priority alerts for course updates, new courses, announcements, enrollments, and admin replies."
+                    enableVibration(true)
+                    enableLights(true)
                     setShowBadge(true)
                 }
 
@@ -129,9 +156,14 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
             channelId: String,
             title: String,
             body: String,
+            notificationType: String? = null,
+            linkUrl: String? = null,
+            courseId: String? = null,
+            lessonId: String? = null,
             conversationId: String?,
             studentName: String?,
             unreadCount: Int,
+            isPrivateChat: Boolean = false,
             dedupTag: String
         ) {
             createNotificationChannels(context)
@@ -145,6 +177,10 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (!notificationType.isNullOrBlank()) putExtra(EXTRA_NOTIFICATION_TYPE, notificationType)
+                if (!linkUrl.isNullOrBlank()) putExtra(EXTRA_LINK_URL, linkUrl)
+                if (!courseId.isNullOrBlank()) putExtra(EXTRA_COURSE_ID, courseId)
+                if (!lessonId.isNullOrBlank()) putExtra(EXTRA_LESSON_ID, lessonId)
                 if (!conversationId.isNullOrBlank()) {
                     putExtra(EXTRA_CONVERSATION_ID, conversationId)
                 }
@@ -155,22 +191,36 @@ class CourseHubFirebaseMessagingService : FirebaseMessagingService() {
 
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                (conversationId ?: dedupTag).hashCode(),
+                (conversationId ?: courseId ?: dedupTag).hashCode(),
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val notification = NotificationCompat.Builder(context, channelId)
+            val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
                 .setNumber(unreadCount)
                 .setContentIntent(pendingIntent)
-                .build()
+
+            if (isPrivateChat) {
+                val publicFallback = NotificationCompat.Builder(context, channelId)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Course Hub")
+                    .setContentText("You have a new private message.")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .build()
+                builder
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicFallback)
+            }
+
+            val notification = builder.build()
 
             NotificationManagerCompat.from(context).notify(
                 conversationId ?: dedupTag,

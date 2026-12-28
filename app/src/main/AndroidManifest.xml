@@ -54,7 +54,7 @@
             android:resource="@drawable/ic_notification" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="admin_student_messages" />
+            android:value="student_updates_high" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

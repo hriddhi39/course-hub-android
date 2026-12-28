@@ -369,7 +369,18 @@ data class SecurityEventDto(
 )
 
 @Serializable data class OkResponse(val ok: Boolean = true, val error: String? = null)
-@Serializable data class DeviceSessionRequest(val sessionId: String? = null, val deviceLabel: String? = null)
+@Serializable data class DeviceSessionRequest(
+    val sessionId: String? = null,
+    val deviceLabel: String? = null,
+    val platform: String = "android",
+    val appVersion: String? = null,
+    val appBuild: Int? = null
+)
+@Serializable data class ChangePasswordRequest(val newPassword: String, val currentPassword: String? = null)
+@Serializable data class EnrollmentRequestPayload(val courseId: String, val note: String? = null)
+@Serializable data class EnrollmentRequestResponse(val ok: Boolean = true, val status: String? = null, val message: String? = null, val error: String? = null)
+@Serializable data class MyEnrollmentRequestsResponse(val enrollments: List<EnrollmentDto> = emptyList())
+@Serializable data class StudentNotesResponse(val notes: List<StudentNoteDto> = emptyList())
 @Serializable data class DeviceSessionClaimResponse(val ok: Boolean = true, val sessionId: String? = null, val isAdmin: Boolean = false, val enforced: Boolean = false)
 @Serializable data class DeviceSessionCheckResponse(val valid: Boolean = true, val reason: String? = null, val activeDevice: String? = null, val isAdmin: Boolean = false, val enforced: Boolean = false)
 @Serializable data class DocumentAccessResponse(val signedUrl: String, val allowDownload: Boolean = false, val fileType: String = "pdf")
@@ -389,15 +400,68 @@ data class SecurityEventDto(
     val email: String? = null,
     val status: String = "success",
     val platform: String = "android",
-    val deviceLabel: String? = null
+    val deviceLabel: String? = null,
+    val appVersion: String? = null,
+    val appBuild: Int? = null
 )
 
 @Serializable data class ProgressResponse(val progress: LessonProgressDto? = null, val progressPercent: Int = 0)
 @Serializable data class SaveNoteRequest(val courseId: String, val lessonId: String, val noteContent: String, val timestampSeconds: Int)
 @Serializable data class SaveNoteResponse(val note: StudentNoteDto)
 @Serializable data class SecurityEventRequest(val eventType: String, val details: Map<String, String> = emptyMap())
-@Serializable data class DeviceTokenRequest(val token: String, val platform: String = "android", val deviceLabel: String? = null, val appVersion: String? = null)
+@Serializable data class DeviceTokenRequest(
+    val token: String,
+    val platform: String = "android",
+    val deviceLabel: String? = null,
+    val appVersion: String? = null,
+    val appBuild: Int? = null,
+    val isActive: Boolean = true
+)
 @Serializable data class AdminStudentsResponse(val students: List<AdminStudentDto> = emptyList())
+@Serializable data class AdminStudentDetailEnrollmentDto(
+    val id: String? = null,
+    @SerialName("course_id") val courseId: String = "",
+    @SerialName("course_title") val courseTitle: String? = null,
+    val status: String = "active",
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null
+)
+@Serializable data class AdminStudentRecentLoginDto(
+    @SerialName("created_at") val createdAt: String? = null,
+    val platform: String? = null,
+    @SerialName("device_label") val deviceLabel: String? = null,
+    @SerialName("ip_address") val ipAddress: String? = null,
+    @SerialName("location_label") val locationLabel: String? = null,
+    @SerialName("app_version") val appVersion: String? = null
+)
+@Serializable data class AdminStudentRecentWatchedDto(
+    @SerialName("course_id") val courseId: String? = null,
+    @SerialName("course_title") val courseTitle: String? = null,
+    @SerialName("lesson_id") val lessonId: String? = null,
+    @SerialName("lesson_title") val lessonTitle: String? = null,
+    @SerialName("watched_seconds") val watchedSeconds: Int = 0,
+    @SerialName("is_completed") val isCompleted: Boolean = false,
+    @SerialName("last_accessed_at") val lastAccessedAt: String? = null
+)
+@Serializable data class AdminStudentDetailDto(
+    val userId: String = "",
+    @SerialName("last_login_platform") val lastLoginPlatform: String? = null,
+    @SerialName("last_app_version") val lastAppVersion: String? = null,
+    @SerialName("last_app_build") val lastAppBuild: Int? = null,
+    @SerialName("android_app_version") val androidAppVersion: String? = null,
+    @SerialName("android_app_build") val androidAppBuild: Int? = null,
+    @SerialName("web_app_version") val webAppVersion: String? = null,
+    @SerialName("last_login_device") val lastLoginDevice: String? = null,
+    @SerialName("last_login_ip") val lastLoginIp: String? = null,
+    @SerialName("last_login_location") val lastLoginLocation: String? = null,
+    @SerialName("recent_logins") val recentLogins: List<AdminStudentRecentLoginDto> = emptyList(),
+    @SerialName("recent_watched") val recentWatched: List<AdminStudentRecentWatchedDto> = emptyList(),
+    val enrollments: List<AdminStudentDetailEnrollmentDto> = emptyList()
+)
+@Serializable data class AdminStudentDetailResponse(
+    val detail: AdminStudentDetailDto? = null,
+    val allCourses: List<CourseDto> = emptyList()
+)
 @Serializable data class AdminCoursesResponse(val courses: List<CourseDto> = emptyList(), val subjects: List<CourseSubjectDto> = emptyList(), val modules: List<CourseModuleDto> = emptyList(), val lessons: List<LessonDto> = emptyList(), val categories: List<CourseCategoryDto> = emptyList())
 @Serializable data class AdminEnrollmentsResponse(val enrollments: List<EnrollmentDto> = emptyList())
 @Serializable data class AdminDocumentsResponse(val documents: List<DocumentDto> = emptyList())

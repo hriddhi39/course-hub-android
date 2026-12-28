@@ -19,6 +19,15 @@ interface CourseHubApi {
     @POST("api/auth/login-event")
     suspend fun recordLoginEvent(@Body body: LoginEventRequest): OkResponse
 
+    @POST("api/auth/change-password")
+    suspend fun changePassword(@Body body: ChangePasswordRequest): OkResponse
+
+    @GET("api/enrollments/request")
+    suspend fun getMyEnrollmentRequests(): MyEnrollmentRequestsResponse
+
+    @POST("api/enrollments/request")
+    suspend fun requestEnrollment(@Body body: EnrollmentRequestPayload): EnrollmentRequestResponse
+
     @GET("api/documents/{docId}/access")
     suspend fun getDocumentSignedAccess(@Path("docId") docId: String): DocumentAccessResponse
 
@@ -39,11 +48,20 @@ interface CourseHubApi {
         @Part("conversationId") conversationId: RequestBody
     ): UploadPathResponse
 
+    @GET("api/progress")
+    suspend fun getStudentNotes(
+        @Query("courseId") courseId: String,
+        @Query("lessonId") lessonId: String? = null
+    ): StudentNotesResponse
+
     @POST("api/progress")
     suspend fun syncLessonProgress(@Body body: ProgressRequest): ProgressResponse
 
     @PUT("api/progress")
     suspend fun saveStudentNote(@Body body: SaveNoteRequest): SaveNoteResponse
+
+    @DELETE("api/progress")
+    suspend fun deleteStudentNote(@Query("noteId") noteId: String): OkResponse
 
     @POST("api/security/event")
     suspend fun logSecurityEvent(@Body body: SecurityEventRequest): OkResponse
@@ -56,6 +74,9 @@ interface CourseHubApi {
 
     @GET("api/admin/students")
     suspend fun getAdminStudents(): AdminStudentsResponse
+
+    @GET("api/admin/students")
+    suspend fun getAdminStudentDetail(@Query("detailUserId") detailUserId: String): AdminStudentDetailResponse
 
     @POST("api/admin/students")
     suspend fun performStudentAction(@Body body: AdminStudentActionRequest): OkResponse
