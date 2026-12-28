@@ -167,10 +167,28 @@ object Routes {
     const val CONVERSATION = "conversation/{conversationId}/{peerName}"
 }
 
+data class AppDeepLinkRequest(
+    val type: String? = null,
+    val linkUrl: String? = null,
+    val courseId: String? = null,
+    val lessonId: String? = null,
+    val conversationId: String? = null,
+    val peerName: String? = null,
+    val nonce: Long = System.nanoTime()
+) {
+    val hasTarget: Boolean
+        get() = !type.isNullOrBlank() ||
+            !linkUrl.isNullOrBlank() ||
+            !courseId.isNullOrBlank() ||
+            !lessonId.isNullOrBlank() ||
+            !conversationId.isNullOrBlank()
+}
+
 @Composable
 fun CourseHubAppRoot(
-    deepLinkConversationId: String?,
-    deepLinkPeerName: String?,
+    deepLink: AppDeepLinkRequest? = null,
+    deepLinkConversationId: String? = null,
+    deepLinkPeerName: String? = null,
     onDeepLinkConsumed: () -> Unit,
     rootViewModel: AppRootViewModel = hiltViewModel(),
     settingsViewModel: SettingsViewModel = hiltViewModel()
@@ -303,12 +321,9 @@ fun CourseHubAppRoot(
                 val currentRoute = backStackEntry?.destination?.route
                 val coroutineScope = rememberCoroutineScope()
 
-                LaunchedEffect(deepLinkConversationId) {
-                    if (!deepLinkConversationId.isNullOrBlank()) {
-                        val safeName = Uri.encode(deepLinkPeerName ?: "Student")
-                        navController.navigate("conversation/$deepLinkConversationId/$safeName")
-                        onDeepLinkConsumed()
-                    }
+                // Effective deep link supports both structured AppDeepLinkRequest and legacy conversationId params
+                val effectiveDeepLink = deepLink ?: deepLinkConversationId?.takeIf { it.isNotBlank() }?.let {
+                    AppDeepLinkRequest(conversationId = it, peerName = deepLinkPeerName)
                 }
 
                 // Exact 4-tab frosted floating pill matching screenshots: Home, Courses, Vault, Settings
@@ -356,6 +371,116 @@ fun CourseHubAppRoot(
                         navController.navigate(Routes.ADMIN_INBOX)
                     } else {
                         navController.navigate(Routes.CHAT)
+                    }
+                }
+
+                fun resolveAdminTabFromLink(link: String, notifType: String): String {
+                    val lower = link.lowercase()
+                    return when {
+                        notifType == "enrollment_request" || lower.contains("enrollment") -> "Enrollments"
+                        lower.contains("inbox") || lower.contains("chat") || lower.contains("message") -> "Inbox"
+                        lower.contains("student") -> "Students"
+                        lower.contains("course") || lower.contains("lesson") -> "Courses & Videos"
+                        lower.contains("document") || lower.contains("vault") -> "PDF & DOCX Vault"
+                        lower.contains("announcement") -> "Announcements"
+                        lower.contains("update") -> "App Updates"
+                        notifType == "staff_alert" || lower.contains("staff") -> "Staff Activity"
+                        lower.contains("role") || lower.contains("rbac") -> "Custom Roles"
+                        else -> "Analytics"
+                    }
+                }
+
+                fun routeAppDeepLink(req: AppDeepLinkRequest, popCurrentFirst: Boolean = false) {
+                    val link = req.linkUrl.orEmpty().trim()
+                    val notifType = req.type.orEmpty().trim().lowercase()
+                    val resolvedConvId = req.conversationId?.takeIf { it.isNotBlank() }
+                        ?: Regex("(?:conversationId|conversation_id)=([a-zA-Z0-9_-]+)", RegexOption.IGNORE_CASE)
+                            .find(link)?.groupValues?.getOrNull(1)
+                    val resolvedCourseId = req.courseId?.takeIf { it.isNotBlank() }
+                        ?: Regex("(?:courseId|course_id)=([a-zA-Z0-9_-]+)|/(?:courses|learn|classroom)/([a-zA-Z0-9_-]+)", RegexOption.IGNORE_CASE)
+                            .find(link)?.let { m -> m.groupValues[1].ifBlank { m.groupValues[2] } }
+                            ?.takeIf { it.isNotBlank() }
+                    val resolvedLessonId = req.lessonId?.takeIf { it.isNotBlank() }
+                        ?: Regex("(?:lessonId|lesson_id)=([a-zA-Z0-9_-]+)|/lessons/([a-zA-Z0-9_-]+)", RegexOption.IGNORE_CASE)
+                            .find(link)?.let { m -> m.groupValues[1].ifBlank { m.groupValues[2] } }
+                            ?.takeIf { it.isNotBlank() }
+                    val resolvedDocId = Regex("(?:docId|documentId|document_id)=([a-zA-Z0-9_-]+)|/documents/([a-zA-Z0-9_-]+)", RegexOption.IGNORE_CASE)
+                        .find(link)?.let { m -> m.groupValues[1].ifBlank { m.groupValues[2] } }
+                        ?.takeIf { it.isNotBlank() }
+                    val isAdminTarget = link.contains("/admin", ignoreCase = true) ||
+                        notifType == "enrollment_request" ||
+                        notifType == "staff_alert"
+
+                    when {
+                        resolvedConvId != null -> {
+                            if (popCurrentFirst) navController.popBackStack()
+                            val safeName = Uri.encode(req.peerName?.takeIf { it.isNotBlank() } ?: "Student")
+                            navController.navigate("conversation/$resolvedConvId/$safeName") {
+                                launchSingleTop = true
+                            }
+                        }
+                        resolvedDocId != null -> {
+                            if (popCurrentFirst) navController.popBackStack()
+                            navController.navigate("doc/$resolvedDocId") {
+                                launchSingleTop = true
+                            }
+                        }
+                        resolvedCourseId != null -> {
+                            if (popCurrentFirst) navController.popBackStack()
+                            if (isAdminTarget && activeSession.canManageCourses && !link.contains("/learn", ignoreCase = true)) {
+                                navController.navigate("admin_course/$resolvedCourseId") {
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                openStudentCourse(resolvedCourseId, resolvedLessonId)
+                            }
+                        }
+                        isAdminTarget && activeSession.isAdmin -> {
+                            if (popCurrentFirst) navController.popBackStack()
+                            requestedAdminTab = resolveAdminTabFromLink(link, notifType)
+                            navController.navigate(Routes.ADMIN) {
+                                launchSingleTop = true
+                            }
+                        }
+                        notifType.contains("document") || link.contains("/documents", ignoreCase = true) -> {
+                            jumpToTab(2)
+                        }
+                        notifType.contains("message") || notifType.contains("reply") || notifType.contains("chat") ||
+                            link.contains("/chat", ignoreCase = true) || link.contains("/messages", ignoreCase = true) -> {
+                            if (popCurrentFirst) navController.popBackStack()
+                            openFloatingChatAction()
+                        }
+                        notifType.contains("enrollment") || link.contains("/my-courses", ignoreCase = true) -> {
+                            if (popCurrentFirst) navController.popBackStack()
+                            navController.navigate(Routes.MY_COURSES) {
+                                launchSingleTop = true
+                            }
+                        }
+                        notifType.contains("announcement") || link.contains("/announcements", ignoreCase = true) ||
+                            link.contains("/notifications", ignoreCase = true) -> {
+                            if (popCurrentFirst) {
+                                jumpToTab(0)
+                            } else {
+                                navController.navigate(Routes.NOTIFICATIONS) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                        notifType.contains("course") || link.contains("/courses", ignoreCase = true) ||
+                            link.contains("/marketplace", ignoreCase = true) -> {
+                            jumpToTab(1)
+                        }
+                        else -> {
+                            jumpToTab(0)
+                        }
+                    }
+                }
+
+                LaunchedEffect(effectiveDeepLink?.nonce, activeSession.userId) {
+                    val target = effectiveDeepLink ?: return@LaunchedEffect
+                    if (target.hasTarget) {
+                        routeAppDeepLink(target, popCurrentFirst = false)
+                        onDeepLinkConsumed()
                     }
                 }
 
@@ -530,34 +655,14 @@ fun CourseHubAppRoot(
                                     NotificationsScreen(
                                         onBack = { navController.popBackStack() },
                                         onNotificationClick = { notif ->
-                                            val link = notif.linkUrl.orEmpty()
-                                            val notifType = notif.type.lowercase()
-                                            val convMatch = Regex("conversationId=([a-zA-Z0-9-]+)").find(link)?.groupValues?.getOrNull(1)
-                                            val courseMatch = Regex("(?:courseId=|/courses/|/learn/)([a-zA-Z0-9-]+)").find(link)?.groupValues?.getOrNull(1)
-                                            when {
-                                                convMatch != null -> {
-                                                    navController.popBackStack()
-                                                    navController.navigate("conversation/$convMatch/${Uri.encode(notif.title)}")
-                                                }
-                                                courseMatch != null -> {
-                                                    navController.popBackStack()
-                                                    openStudentCourse(courseMatch, null)
-                                                }
-                                                notifType.contains("document") || link.contains("/documents", ignoreCase = true) -> {
-                                                    jumpToTab(2)
-                                                }
-                                                notifType.contains("message") || notifType.contains("reply") || notifType.contains("chat") || link.contains("/chat", ignoreCase = true) || link.contains("/messages", ignoreCase = true) -> {
-                                                    navController.popBackStack()
-                                                    openFloatingChatAction()
-                                                }
-                                                notifType.contains("enrollment") -> {
-                                                    navController.popBackStack()
-                                                    navController.navigate(Routes.MY_COURSES)
-                                                }
-                                                else -> {
-                                                    jumpToTab(0)
-                                                }
-                                            }
+                                            routeAppDeepLink(
+                                                req = AppDeepLinkRequest(
+                                                    type = notif.type,
+                                                    linkUrl = notif.linkUrl,
+                                                    peerName = notif.title
+                                                ),
+                                                popCurrentFirst = true
+                                            )
                                         }
                                     )
                                 }

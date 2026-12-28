@@ -48,6 +48,16 @@ class NotificationsViewModel @Inject constructor(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    private val _isMarkingAllRead = MutableStateFlow(false)
+    val isMarkingAllRead: StateFlow<Boolean> = _isMarkingAllRead.asStateFlow()
+
+    fun syncOnOpen() {
+        val uid = authRepository.sessionState.value?.userId ?: return
+        viewModelScope.launch {
+            studentRepository.refreshNotificationsOnly(uid)
+        }
+    }
+
     fun refresh() {
         val uid = authRepository.sessionState.value?.userId ?: return
         viewModelScope.launch {
@@ -60,14 +70,22 @@ class NotificationsViewModel @Inject constructor(
     }
 
     fun markRead(id: String) {
-        viewModelScope.launch { studentRepository.markNotificationRead(id) }
+        val uid = authRepository.sessionState.value?.userId
+        viewModelScope.launch { studentRepository.markNotificationRead(id, uid) }
     }
 
     fun markAllRead() {
         val uid = authRepository.sessionState.value?.userId ?: return
+        if (_isMarkingAllRead.value) return
         viewModelScope.launch {
+            _isMarkingAllRead.value = true
             studentRepository.markAllNotificationsRead(uid)
-            authRepository.emitToast("All notifications marked as read ✓")
+                .onSuccess { authRepository.emitToast("All notifications marked as read ✓") }
+                .onFailure {
+                    studentRepository.refreshNotificationsOnly(uid)
+                    authRepository.emitToast("Could not mark all read. Please try again.", isError = true)
+                }
+            _isMarkingAllRead.value = false
         }
     }
 }
@@ -82,9 +100,14 @@ fun NotificationsScreen(
     val itemsList by viewModel.notifications.collectAsState()
     val announcementsList by viewModel.announcements.collectAsState()
     val refreshing by viewModel.isRefreshing.collectAsState()
+    val isMarkingAllRead by viewModel.isMarkingAllRead.collectAsState()
     val glass = LocalGlassColors.current
     val triggerHaptic = rememberSafeHaptic()
     var activeTab by remember { mutableStateOf("Alerts") }
+
+    LaunchedEffect(Unit) {
+        viewModel.syncOnOpen()
+    }
 
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -102,8 +125,15 @@ fun NotificationsScreen(
                     onBack = onBack,
                     trailing = {
                         if (activeTab == "Alerts" && itemsList.any { !it.isRead }) {
-                            TextButton(onClick = { viewModel.markAllRead() }) {
-                                Text("Mark all", color = CourseHubPalette.SageSoft, fontWeight = FontWeight.SemiBold)
+                            TextButton(
+                                onClick = { viewModel.markAllRead() },
+                                enabled = !isMarkingAllRead
+                            ) {
+                                Text(
+                                    text = if (isMarkingAllRead) "Marking..." else "Mark all read",
+                                    color = CourseHubPalette.SageSoft,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }

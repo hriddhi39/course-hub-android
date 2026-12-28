@@ -14,14 +14,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.coursehub.hriddhi.lms.feature.notifications.CourseHubFirebaseMessagingService
+import com.coursehub.hriddhi.lms.navigation.AppDeepLinkRequest
 import com.coursehub.hriddhi.lms.navigation.CourseHubAppRoot
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
-    private val deepLinkConversationId = mutableStateOf<String?>(null)
-    private val deepLinkPeerName = mutableStateOf<String?>(null)
+    private val pendingDeepLink = mutableStateOf<AppDeepLinkRequest?>(null)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -37,11 +37,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             CourseHubAppRoot(
-                deepLinkConversationId = deepLinkConversationId.value,
-                deepLinkPeerName = deepLinkPeerName.value,
+                deepLink = pendingDeepLink.value,
                 onDeepLinkConsumed = {
-                    deepLinkConversationId.value = null
-                    deepLinkPeerName.value = null
+                    pendingDeepLink.value = null
                 }
             )
         }
@@ -54,14 +52,59 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleNotificationIntent(intent: Intent?) {
-        val extras = intent?.extras ?: return
-        val convId = extras.getString(CourseHubFirebaseMessagingService.EXTRA_CONVERSATION_ID)
-            ?: extras.getString("conversationId")
-        val peerName = extras.getString(CourseHubFirebaseMessagingService.EXTRA_PEER_NAME)
-            ?: extras.getString("studentName")
-        if (!convId.isNullOrBlank()) {
-            deepLinkConversationId.value = convId
-            deepLinkPeerName.value = peerName
+        if (intent == null) return
+        val extras = intent.extras
+        fun extraString(vararg keys: String): String? {
+            if (extras == null) return null
+            for (k in keys) {
+                val v = extras.getString(k)?.trim()
+                if (!v.isNullOrBlank()) return v
+            }
+            return null
+        }
+
+        val type = extraString(
+            CourseHubFirebaseMessagingService.EXTRA_NOTIFICATION_TYPE,
+            "type",
+            "notification_type"
+        )
+        val linkUrl = extraString(
+            CourseHubFirebaseMessagingService.EXTRA_LINK_URL,
+            "linkUrl",
+            "link_url"
+        ) ?: intent.dataString?.trim()?.takeIf { it.isNotBlank() }
+        val courseId = extraString(
+            CourseHubFirebaseMessagingService.EXTRA_COURSE_ID,
+            "courseId",
+            "course_id"
+        )
+        val lessonId = extraString(
+            CourseHubFirebaseMessagingService.EXTRA_LESSON_ID,
+            "lessonId",
+            "lesson_id"
+        )
+        val convId = extraString(
+            CourseHubFirebaseMessagingService.EXTRA_CONVERSATION_ID,
+            "conversationId",
+            "conversation_id"
+        )
+        val peerName = extraString(
+            CourseHubFirebaseMessagingService.EXTRA_PEER_NAME,
+            "peerName",
+            "studentName",
+            "student_name"
+        )
+
+        val request = AppDeepLinkRequest(
+            type = type,
+            linkUrl = linkUrl,
+            courseId = courseId,
+            lessonId = lessonId,
+            conversationId = convId,
+            peerName = peerName
+        )
+        if (request.hasTarget) {
+            pendingDeepLink.value = request
         }
     }
 

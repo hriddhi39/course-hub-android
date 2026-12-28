@@ -579,22 +579,27 @@ class StudentRepository @Inject constructor(
         }
     }
 
-    suspend fun markNotificationRead(id: String) {
+    suspend fun markNotificationRead(id: String, userId: String? = null) {
         notificationDao.markReadLocal(id)
         runCatching {
             supabase.postgrest["notifications"].update({
                 set("is_read", true)
             }) {
-                filter { eq("id", id) }
+                filter {
+                    eq("id", id)
+                    if (!userId.isNullOrBlank()) {
+                        eq("user_id", userId)
+                    }
+                }
             }
         }
     }
 
-    suspend fun markAllNotificationsRead(userId: String) {
+    suspend fun markAllNotificationsRead(userId: String): Result<Unit> {
         notificationDao.markAllReadLocal()
         CourseHubFirebaseMessagingService.clearAllNotifications(context)
-        if (userId.isBlank()) return
-        runCatching {
+        if (userId.isBlank()) return Result.success(Unit)
+        return runCatching {
             supabase.postgrest["notifications"].update({
                 set("is_read", true)
             }) {
@@ -603,6 +608,7 @@ class StudentRepository @Inject constructor(
                     eq("is_read", false)
                 }
             }
+            Unit
         }
     }
 

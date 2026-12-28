@@ -14,6 +14,7 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
@@ -520,12 +521,15 @@ class AuthRepository @Inject constructor(
                 }
                 val notificationInserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                     table = "notifications"
+                    filter("user_id", FilterOperator.EQ, userId)
                 }
                 val notificationUpdates = channel.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
                     table = "notifications"
+                    filter("user_id", FilterOperator.EQ, userId)
                 }
                 val notificationDeletes = channel.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
                     table = "notifications"
+                    filter("user_id", FilterOperator.EQ, userId)
                 }
                 val sessionRevocations = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                     table = "user_sessions"
@@ -597,8 +601,11 @@ class AuthRepository @Inject constructor(
                     }
                 }
                 launch {
-                    notificationDeletes.collect {
-                        studentRepository.refreshNotificationsOnly(userId)
+                    notificationDeletes.collect { action ->
+                        val oldUid = action.oldRecord["user_id"]?.toString()?.trim('"')
+                        if (oldUid == null || oldUid == userId) {
+                            studentRepository.refreshNotificationsOnly(userId)
+                        }
                     }
                 }
             }
