@@ -105,6 +105,7 @@ class AppRootViewModel @Inject constructor(
                 if (active.isAdmin) {
                     adminRepository.sendStaffPresenceHeartbeat(activeRoute = "Android App")
                 }
+                authRepository.syncTelemetryIfNeeded()
                 if (!forceInitialSync) {
                     authRepository.verifySingleDeviceSessionNow()
                 }

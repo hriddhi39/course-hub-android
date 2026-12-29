@@ -19,6 +19,9 @@ interface CourseHubApi {
     @POST("api/auth/login-event")
     suspend fun recordLoginEvent(@Body body: LoginEventRequest): OkResponse
 
+    @POST("api/auth/telemetry-sync")
+    suspend fun syncAuthTelemetry(@Body body: TelemetrySyncRequest): OkResponse
+
     @POST("api/auth/change-password")
     suspend fun changePassword(@Body body: ChangePasswordRequest): OkResponse
 

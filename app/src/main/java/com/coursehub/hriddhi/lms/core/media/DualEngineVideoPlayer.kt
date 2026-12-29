@@ -37,6 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -314,7 +317,8 @@ private fun buildYouTubeEmbedHtml(videoId: String, startSeconds: Int, origin: St
 """.trimIndent()
 }
 
-private fun buildDirectIframeFallbackHtml(videoId: String, startSeconds: Int): String {
+private fun buildDirectIframeFallbackHtml(videoId: String, startSeconds: Int, origin: String): String {
+    val safeOrigin = origin.trimEnd('/')
     return """
 <!DOCTYPE html>
 <html>
@@ -327,11 +331,56 @@ private fun buildDirectIframeFallbackHtml(videoId: String, startSeconds: Int): S
 </head>
 <body>
 <iframe
-  src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&cc_load_policy=0&start=$startSeconds"
+  id="yt-fallback-frame"
+  src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&cc_load_policy=0&enablejsapi=1&origin=$safeOrigin&start=$startSeconds"
   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
   referrerpolicy="strict-origin-when-cross-origin"
   allowfullscreen>
 </iframe>
+<script>
+  (function() {
+    var frame = document.getElementById('yt-fallback-frame');
+    var lastDur = 0;
+    var lastCur = $startSeconds;
+    function sendListening() {
+      try {
+        if (frame && frame.contentWindow) {
+          frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'yt-fallback-frame' }), '*');
+        }
+      } catch (e) {}
+    }
+    frame.addEventListener('load', function() {
+      sendListening();
+      setTimeout(sendListening, 800);
+      setTimeout(sendListening, 2000);
+    });
+    window.addEventListener('message', function(ev) {
+      try {
+        if (!ev || !ev.data) return;
+        var msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+        if (!msg) return;
+        if (msg.event === 'onReady' && window.AndroidYT) {
+          window.AndroidYT.onReady();
+        }
+        if (msg.event === 'infoDelivery' && msg.info) {
+          if (typeof msg.info.duration === 'number' && msg.info.duration > 0) {
+            lastDur = msg.info.duration;
+          }
+          if (typeof msg.info.currentTime === 'number') {
+            lastCur = msg.info.currentTime;
+            if (window.AndroidYT) window.AndroidYT.onTimeUpdate(lastCur, lastDur);
+          }
+          if (typeof msg.info.playerState === 'number' && window.AndroidYT) {
+            window.AndroidYT.onStateChange(msg.info.playerState);
+          }
+        }
+        if (msg.event === 'onStateChange' && typeof msg.info === 'number' && window.AndroidYT) {
+          window.AndroidYT.onStateChange(msg.info);
+        }
+      } catch (e) {}
+    });
+  })();
+</script>
 </body>
 </html>
 """.trimIndent()
@@ -386,15 +435,36 @@ private fun YouTubeWebViewGlassPlayer(
 
     val speeds = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val flushPosition: () -> Unit = {
+        val secInt = currentSec.toInt()
+        if (secInt > 0 && secInt != lastReportedSec) {
+            lastReportedSec = secInt
+            onPositionChanged(secInt)
+        }
+    }
+
     // If JS API doesn't connect within 6 seconds, automatically switch to direct web-style iframe embed!
+    // Do NOT blindly emit playing=true here; wait for real playerState=1 from the iframe bridge.
     LaunchedEffect(videoId, retryCounter, useDirectFallback) {
         if (!useDirectFallback) {
             delay(6500)
             if (!isReady && playerError == null) {
                 isBuffering = false
                 useDirectFallback = true
-                onPlayingStateChanged?.invoke(true)
             }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, videoId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                flushPosition()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -440,6 +510,7 @@ private fun YouTubeWebViewGlassPlayer(
 
     DisposableEffect(videoId, retryCounter, useDirectFallback) {
         onDispose {
+            flushPosition()
             runCatching {
                 webViewHolder[0]?.apply {
                     stopLoading()
@@ -553,55 +624,61 @@ private fun YouTubeWebViewGlassPlayer(
                                 }
                             }
 
-                            if (!useDirectFallback) {
-                                val bridge = YouTubeBridge(
-                                    mainHandler = mainHandler,
-                                    onReadyCb = {
-                                        isReady = true
-                                        isBuffering = false
-                                    },
-                                    onStateCb = { state ->
-                                        // YT states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
-                                        val nowPlaying = state == 1
-                                        isPlaying = nowPlaying
-                                        isBuffering = state == 3
-                                        if (state == 1 || state == 2 || state == 0) {
-                                            onPlayingStateChanged?.invoke(nowPlaying)
-                                        }
-                                        if (state == 0) {
-                                            isBuffering = false
-                                            onPositionChanged(durationSec.toInt())
-                                            onCompleted()
-                                        }
-                                    },
-                                    onTimeCb = { cur, dur ->
-                                        if (dur > 0f) durationSec = dur
-                                        currentSec = cur
-                                        if (isBuffering && cur > 0f) isBuffering = false
-                                        val secInt = cur.toInt()
-                                        if (secInt - lastReportedSec >= 10 || (secInt > 0 && secInt < lastReportedSec)) {
-                                            lastReportedSec = secInt
-                                            onPositionChanged(secInt)
-                                        }
-                                    },
-                                    onQualityCb = { q ->
-                                        if (q.isNotBlank()) activeQuality = q
-                                    },
-                                    onErrorCb = { code ->
-                                        isBuffering = false
-                                        if (code == 101 || code == 150) {
-                                            playerError = "Embedding is disabled on this video in YouTube Studio."
-                                        } else {
-                                            // Switch seamlessly to direct iframe embed on JS API error
-                                            useDirectFallback = true
-                                        }
+                            val bridge = YouTubeBridge(
+                                mainHandler = mainHandler,
+                                onReadyCb = {
+                                    isReady = true
+                                    isBuffering = false
+                                },
+                                onStateCb = { state ->
+                                    // YT states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
+                                    val nowPlaying = state == 1
+                                    isPlaying = nowPlaying
+                                    isBuffering = state == 3
+                                    if (state == 1 || state == 2 || state == 0) {
+                                        onPlayingStateChanged?.invoke(nowPlaying)
                                     }
-                                )
-                                addJavascriptInterface(bridge, "AndroidYT")
+                                    if (state == 2) {
+                                        flushPosition()
+                                    }
+                                    if (state == 0) {
+                                        isBuffering = false
+                                        val endSec = durationSec.toInt().coerceAtLeast(currentSec.toInt())
+                                        lastReportedSec = endSec
+                                        onPositionChanged(endSec)
+                                        onCompleted()
+                                    }
+                                },
+                                onTimeCb = { cur, dur ->
+                                    if (dur > 0f) durationSec = dur
+                                    currentSec = cur
+                                    if (isBuffering && cur > 0f) isBuffering = false
+                                    val secInt = cur.toInt()
+                                    val interval = if (lastReportedSec <= startPositionSeconds) 10 else 30
+                                    if (secInt - lastReportedSec >= interval || (secInt > 0 && secInt < lastReportedSec)) {
+                                        lastReportedSec = secInt
+                                        onPositionChanged(secInt)
+                                    }
+                                },
+                                onQualityCb = { q ->
+                                    if (q.isNotBlank()) activeQuality = q
+                                },
+                                onErrorCb = { code ->
+                                    isBuffering = false
+                                    if (code == 101 || code == 150) {
+                                        playerError = "Embedding is disabled on this video in YouTube Studio."
+                                    } else {
+                                        // Switch seamlessly to direct iframe embed on JS API error
+                                        useDirectFallback = true
+                                    }
+                                }
+                            )
+                            addJavascriptInterface(bridge, "AndroidYT")
+                            if (!useDirectFallback) {
                                 val html = buildYouTubeEmbedHtml(videoId, startPositionSeconds, baseOrigin)
                                 loadDataWithBaseURL(baseOrigin, html, "text/html", "UTF-8", null)
                             } else {
-                                val html = buildDirectIframeFallbackHtml(videoId, startPositionSeconds)
+                                val html = buildDirectIframeFallbackHtml(videoId, startPositionSeconds, baseOrigin)
                                 loadDataWithBaseURL(baseOrigin, html, "text/html", "UTF-8", null)
                             }
                         }

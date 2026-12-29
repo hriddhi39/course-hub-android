@@ -382,7 +382,19 @@ data class SecurityEventDto(
 @Serializable data class MyEnrollmentRequestsResponse(val enrollments: List<EnrollmentDto> = emptyList())
 @Serializable data class StudentNotesResponse(val notes: List<StudentNoteDto> = emptyList())
 @Serializable data class DeviceSessionClaimResponse(val ok: Boolean = true, val sessionId: String? = null, val isAdmin: Boolean = false, val enforced: Boolean = false)
-@Serializable data class DeviceSessionCheckResponse(val valid: Boolean = true, val reason: String? = null, val activeDevice: String? = null, val isAdmin: Boolean = false, val enforced: Boolean = false)
+@Serializable data class DeviceSessionCheckResponse(
+    val valid: Boolean = true,
+    val active: Boolean? = null,
+    val exempt: Boolean? = null,
+    val reason: String? = null,
+    val activeDevice: String? = null,
+    val activeDeviceLabel: String? = null,
+    val isAdmin: Boolean = false,
+    val enforced: Boolean = false
+) {
+    val isEffectivelyValid: Boolean get() = active ?: valid
+    val effectiveActiveDevice: String? get() = activeDevice ?: activeDeviceLabel
+}
 @Serializable data class DocumentAccessResponse(val signedUrl: String, val allowDownload: Boolean = false, val fileType: String = "pdf")
 @Serializable data class ChatMessagesResponse(val messages: List<DirectMessageDto> = emptyList(), val hasMore: Boolean = false, val oldestTimestamp: String? = null)
 @Serializable data class SendMessageRequest(val conversationId: String, val body: String? = null, val attachmentPath: String? = null, val attachmentMime: String? = null)
@@ -401,6 +413,12 @@ data class SecurityEventDto(
     val status: String = "success",
     val platform: String = "android",
     val deviceLabel: String? = null,
+    val appVersion: String? = null,
+    val appBuild: Int? = null
+)
+@Serializable data class TelemetrySyncRequest(
+    val deviceLabel: String? = null,
+    val platform: String = "android",
     val appVersion: String? = null,
     val appBuild: Int? = null
 )

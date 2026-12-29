@@ -159,9 +159,11 @@ class PresenceRepository @Inject constructor(
                 put("current_lesson_id", lessonId)
                 put("current_lesson_title", lessonTitle)
                 put("last_active_at", nowIso)
-                put("last_watched_course_title", courseTitle)
-                put("last_watched_lesson_title", lessonTitle)
-                put("last_watched_at", nowIso)
+                if (isPlaying) {
+                    put("last_watched_course_title", courseTitle)
+                    put("last_watched_lesson_title", lessonTitle)
+                    put("last_watched_at", nowIso)
+                }
                 put("updated_at", nowIso)
             }
             supabase.postgrest["student_live_activity"].upsert(payload)

@@ -3,6 +3,8 @@ package com.coursehub.hriddhi.lms.core.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -67,7 +69,9 @@ data class AppPreferencesState(
     val waterQuality: String = "auto",
     val pushMessagesEnabled: Boolean = true,
     val pushAnnouncementsEnabled: Boolean = true,
-    val lastKnownFcmToken: String = ""
+    val lastKnownFcmToken: String = "",
+    val lastTelemetrySyncMs: Long = 0L,
+    val lastTelemetryAppBuild: Int = 0
 )
 
 @Singleton
@@ -85,6 +89,8 @@ class UserPreferences @Inject constructor(
         val PUSH_MESSAGES = booleanPreferencesKey("push_messages")
         val PUSH_ANNOUNCEMENTS = booleanPreferencesKey("push_announcements")
         val LAST_FCM_TOKEN = stringPreferencesKey("last_fcm_token")
+        val LAST_TELEMETRY_SYNC_MS = longPreferencesKey("last_telemetry_sync_ms")
+        val LAST_TELEMETRY_APP_BUILD = intPreferencesKey("last_telemetry_app_build")
     }
 
     val state: Flow<AppPreferencesState> = context.dataStore.data.map { prefs ->
@@ -101,7 +107,9 @@ class UserPreferences @Inject constructor(
             waterQuality = prefs[Keys.WATER_QUALITY] ?: "auto",
             pushMessagesEnabled = prefs[Keys.PUSH_MESSAGES] ?: true,
             pushAnnouncementsEnabled = prefs[Keys.PUSH_ANNOUNCEMENTS] ?: true,
-            lastKnownFcmToken = prefs[Keys.LAST_FCM_TOKEN] ?: ""
+            lastKnownFcmToken = prefs[Keys.LAST_FCM_TOKEN] ?: "",
+            lastTelemetrySyncMs = prefs[Keys.LAST_TELEMETRY_SYNC_MS] ?: 0L,
+            lastTelemetryAppBuild = prefs[Keys.LAST_TELEMETRY_APP_BUILD] ?: 0
         )
     }
 
@@ -162,5 +170,19 @@ class UserPreferences @Inject constructor(
 
     suspend fun setLastFcmToken(token: String) {
         context.dataStore.edit { it[Keys.LAST_FCM_TOKEN] = token }
+    }
+
+    suspend fun markTelemetrySynced(timestampMs: Long, appBuild: Int) {
+        context.dataStore.edit {
+            it[Keys.LAST_TELEMETRY_SYNC_MS] = timestampMs
+            it[Keys.LAST_TELEMETRY_APP_BUILD] = appBuild
+        }
+    }
+
+    suspend fun clearTelemetrySyncState() {
+        context.dataStore.edit {
+            it[Keys.LAST_TELEMETRY_SYNC_MS] = 0L
+            it[Keys.LAST_TELEMETRY_APP_BUILD] = 0
+        }
     }
 }

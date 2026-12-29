@@ -1,6 +1,7 @@
 package com.coursehub.hriddhi.lms.data.repository
 
 import android.os.Build
+import android.util.Log
 import com.coursehub.hriddhi.lms.core.config.AppConfig
 import com.coursehub.hriddhi.lms.core.database.CourseHubDatabase
 import com.coursehub.hriddhi.lms.core.network.CourseHubApi
@@ -66,9 +67,14 @@ class AuthRepository @Inject constructor(
     @Volatile
     private var isHandlingDisplacement: Boolean = false
 
+    @Volatile
+    private var isSyncingTelemetry: Boolean = false
+
     private companion object {
+        const val TAG = "AuthRepository"
         const val KEY_CACHED_SESSION = "cached_user_session_envelope_v2"
         const val KEY_DEVICE_SESSION_ID = NetworkModule.KEY_DEVICE_SESSION_ID
+        const val TELEMETRY_SYNC_INTERVAL_MS = 12L * 60L * 60L * 1000L
     }
 
     fun emitToast(message: String, isError: Boolean = false) {
@@ -132,14 +138,18 @@ class AuthRepository @Inject constructor(
         saveLocalDeviceSessionId(candidateId)
         val deviceLabel = currentDeviceLabel()
 
-        val apiResult = runCatching {
+        val apiOutcome = runCatching {
             api.claimDeviceSession(
                 DeviceSessionRequest(
                     sessionId = candidateId,
-                    deviceLabel = deviceLabel
+                    deviceLabel = deviceLabel,
+                    platform = "android",
+                    appVersion = AppConfig.versionName,
+                    appBuild = AppConfig.versionCode
                 )
             )
-        }.getOrNull()
+        }
+        val apiResult = apiOutcome.getOrNull()
 
         if (apiResult != null && apiResult.ok) {
             val canonicalId = apiResult.sessionId?.takeIf { it.length >= 16 } ?: candidateId
@@ -147,7 +157,12 @@ class AuthRepository @Inject constructor(
             return
         }
 
-        // Direct Supabase fallback if web /api/auth/session is not deployed yet
+        apiOutcome.exceptionOrNull()?.let { err ->
+            val httpCode = (err as? HttpException)?.code()
+            Log.w(TAG, "claimDeviceSession API failed (http=$httpCode, err=${err.javaClass.simpleName}); falling back to direct profile update")
+        }
+
+        // Direct Supabase fallback if web /api/auth/session is unreachable
         runCatching {
             supabase.postgrest["profiles"].update({
                 set("active_session_id", candidateId)
@@ -155,6 +170,8 @@ class AuthRepository @Inject constructor(
             }) {
                 filter { eq("id", userId) }
             }
+        }.onFailure { err ->
+            Log.w(TAG, "claimSingleDeviceSession fallback failed (err=${err.javaClass.simpleName})")
         }
     }
 
@@ -208,19 +225,22 @@ class AuthRepository @Inject constructor(
 
         val apiCheck = runCatching { api.checkDeviceSession() }
         apiCheck.onSuccess { res ->
-            if (!res.valid && res.reason == "SESSION_DISPLACED") {
-                handleSessionDisplaced(res.activeDevice)
+            val displaced = !res.isEffectivelyValid && (res.reason == "SESSION_DISPLACED" || res.active == false)
+            if (displaced) {
+                handleSessionDisplaced(res.effectiveActiveDevice)
             }
             // Authoritative check succeeded — avoid redundant 3-table PostgREST refetch (saves Supabase egress)
             return
         }.onFailure { err ->
-            if (err is HttpException && err.code() == 401) {
+            val httpCode = (err as? HttpException)?.code()
+            if (err is HttpException && httpCode == 401) {
                 val body = runCatching { err.response()?.errorBody()?.string() }.getOrNull().orEmpty()
                 if (body.contains("SESSION_DISPLACED", ignoreCase = true)) {
                     handleSessionDisplaced(null)
                     return
                 }
             }
+            Log.w(TAG, "verifySingleDeviceSessionNow API check failed (http=$httpCode, err=${err.javaClass.simpleName})")
         }
 
         // Only fall back to direct profile fetch if /api/auth/session could not be reached
@@ -304,26 +324,75 @@ class AuthRepository @Inject constructor(
 
     private suspend fun recordVerifiedLoginTimestamp(userId: String, email: String) {
         val nowIso = Instant.now().toString()
-        val apiOk = runCatching {
+        val apiOutcome = runCatching {
             api.recordLoginEvent(
                 LoginEventRequest(
                     email = email.trim().lowercase(),
                     status = "success",
                     platform = "android",
-                    deviceLabel = currentDeviceLabel()
+                    deviceLabel = currentDeviceLabel(),
+                    appVersion = AppConfig.versionName,
+                    appBuild = AppConfig.versionCode
                 )
             )
-        }.isSuccess
-        if (!apiOk) {
+        }
+        if (apiOutcome.isSuccess) {
+            preferences.markTelemetrySynced(System.currentTimeMillis(), AppConfig.versionCode)
+        } else {
+            val err = apiOutcome.exceptionOrNull()
+            val httpCode = (err as? HttpException)?.code()
+            Log.w(TAG, "recordLoginEvent API failed (http=$httpCode, err=${err?.javaClass?.simpleName}); falling back to profile last_login_at")
             runCatching {
                 supabase.postgrest["profiles"].update({
                     set("last_login_at", nowIso)
                 }) {
                     filter { eq("id", userId) }
                 }
+            }.onFailure { fbErr ->
+                Log.w(TAG, "recordVerifiedLoginTimestamp profile fallback failed (err=${fbErr.javaClass.simpleName})")
             }
         }
         runCatching { presenceRepository.recordVerifiedLogin(userId) }
+            .onFailure { err -> Log.w(TAG, "recordVerifiedLogin presence failed (err=${err.javaClass.simpleName})") }
+    }
+
+    /**
+     * Passive background telemetry sync for returning sessions (e.g. cold launch / foreground).
+     * Runs at most once per 12 hours or immediately after an app versionCode upgrade.
+     * Backend endpoint NEVER overwrites profiles.last_login_at.
+     */
+    suspend fun syncTelemetryIfNeeded(force: Boolean = false) {
+        if (_sessionState.value == null) return
+        if (isSyncingTelemetry) return
+        val prefsState = runCatching { preferences.state.first() }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        val currentBuild = AppConfig.versionCode
+        val buildChanged = prefsState.lastTelemetryAppBuild != currentBuild
+        val intervalElapsed = (now - prefsState.lastTelemetrySyncMs) >= TELEMETRY_SYNC_INTERVAL_MS
+        if (!force && !buildChanged && !intervalElapsed) return
+
+        isSyncingTelemetry = true
+        try {
+            val outcome = runCatching {
+                api.syncAuthTelemetry(
+                    TelemetrySyncRequest(
+                        deviceLabel = currentDeviceLabel(),
+                        platform = "android",
+                        appVersion = AppConfig.versionName,
+                        appBuild = currentBuild
+                    )
+                )
+            }
+            if (outcome.isSuccess) {
+                preferences.markTelemetrySynced(now, currentBuild)
+            } else {
+                val err = outcome.exceptionOrNull()
+                val httpCode = (err as? HttpException)?.code()
+                Log.w(TAG, "syncTelemetryIfNeeded failed (http=$httpCode, err=${err?.javaClass?.simpleName})")
+            }
+        } finally {
+            isSyncingTelemetry = false
+        }
     }
 
     suspend fun signUp(fullName: String, email: String, password: String): Result<UserSessionState?> = runCatching {
@@ -444,7 +513,8 @@ class AuthRepository @Inject constructor(
                     token = token,
                     platform = "android",
                     deviceLabel = currentDeviceLabel(),
-                    appVersion = AppConfig.versionName
+                    appVersion = AppConfig.versionName,
+                    appBuild = AppConfig.versionCode
                 )
             )
         }
@@ -488,6 +558,7 @@ class AuthRepository @Inject constructor(
         runCatching { supabase.realtime.removeAllChannels() }
         realtimeStartedForUser = null
         clearLocalDeviceSessionId()
+        runCatching { preferences.clearTelemetrySyncState() }
         secureStorage.remove(KEY_CACHED_SESSION)
         if (!keepDisplacedNotice) {
             clearDisplacedSessionNotice()
