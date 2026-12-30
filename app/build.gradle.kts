@@ -32,8 +32,8 @@ android {
         applicationId = "com.coursehub.hriddhi.lms"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "3.0.4"
+        versionCode = 28
+        versionName = "3.0.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

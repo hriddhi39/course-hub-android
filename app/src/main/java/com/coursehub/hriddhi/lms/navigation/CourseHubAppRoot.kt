@@ -238,12 +238,12 @@ fun CourseHubAppRoot(
         rootViewModel.onAppForegrounded(forceInitialSync = true)
     }
 
-    // Calm 3-minute presence heartbeat loop while app is in foreground
+    // Calm 2-minute presence heartbeat loop while app is in foreground (matches Web & 270s server TTL)
     LaunchedEffect(session?.userId, isAppInForeground) {
         if (session?.userId == null) return@LaunchedEffect
         if (isAppInForeground) {
             while (isActive && isAppInForeground) {
-                delay(180_000L) // 3-minute calm heartbeat (saves >80% Supabase egress & log ingestion)
+                delay(120_000L) // 2-minute heartbeat (strictly inside 270s online TTL)
                 rootViewModel.sendPresenceHeartbeat()
             }
         }
