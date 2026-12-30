@@ -1,6 +1,6 @@
-# Course Hub — Native Android LMS (`com.coursehub.hriddhi.lms`)
+# Course Hub — Native Android Learning Platform (`com.coursehub.hriddhi.lms`)
 
-Production-ready native Android LMS built with **Kotlin**, **Jetpack Compose**, **Hilt**, **Supabase Kotlin SDK**, **Room**, **Media3 + YouTube Unlisted Pro Player**, and **Bespoke Liquid Glass UI**.
+Production-ready native Android learning platform built with **Kotlin**, **Jetpack Compose**, **Hilt**, **Supabase Kotlin SDK**, **Room**, **Media3 + YouTube Unlisted Pro Player**, and **Bespoke Liquid Glass UI**.
 
 ## What Was Fixed & Upgraded in v2.0.0
 1. **Persistent Login (Zero Auto-Logout):** Properly awaits Supabase Auth initialization (`awaitInitialization()`) and caches encrypted session state locally so network hiccups or video playback never log you out.

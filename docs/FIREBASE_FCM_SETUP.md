@@ -3,7 +3,7 @@
 This setup ensures that whenever a student sends a message (from **either the Course Hub website OR Android app**), every authorized admin Android device receives an immediate push notification — even when the app is closed.
 
 ## Step 1: Create Firebase Project & Android App
-1. Open [Firebase Console](https://console.firebase.google.com) → **Add project** (e.g., `Course Hub LMS`).
+1. Open [Firebase Console](https://console.firebase.google.com) → **Add project** (e.g., `Course Hub`).
 2. Click **Add app → Android**.
 3. Enter Package Name: `com.coursehub.hriddhi.lms` (and optionally register a second Android app for debug: `com.coursehub.hriddhi.lms.debug`).
 4. Download `google-services.json`.
